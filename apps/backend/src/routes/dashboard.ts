@@ -1,0 +1,34 @@
+import type { FastifyInstance } from "fastify";
+import {
+  activityLogs, and, assetVersions, assets, count, desc, eq, isNull, projects, sql,
+} from "@drama/database";
+import type { DashboardStats } from "@drama/shared";
+import type { AppContext } from "../app.js";
+import { currentUser, requireUser } from "../lib/auth.js";
+
+/** Chiffres réels uniquement — aucune valeur simulée. */
+export async function dashboardRoutes(app: FastifyInstance, { db }: AppContext) {
+  app.get("/api/dashboard", { preHandler: requireUser }, async (req): Promise<DashboardStats> => {
+    const user = currentUser(req);
+    const live = (t: typeof assets | typeof projects) => and(eq(t.ownerId, user.id), isNull(t.archivedAt));
+
+    const [[p], [a], [s], recent, activity] = await Promise.all([
+      db.select({ n: count() }).from(projects).where(live(projects)),
+      db.select({ n: count() }).from(assets).where(live(assets)),
+      db.select({ bytes: sql<string>`coalesce(sum(${assetVersions.sizeBytes}), 0)` })
+        .from(assetVersions).innerJoin(assets, eq(assets.id, assetVersions.assetId)).where(live(assets)),
+      db.select({ id: assets.id, name: assets.name, kind: assets.kind, createdAt: assets.createdAt })
+        .from(assets).where(live(assets)).orderBy(desc(assets.createdAt)).limit(6),
+      db.select({ id: activityLogs.id, action: activityLogs.action, createdAt: activityLogs.createdAt, meta: activityLogs.meta })
+        .from(activityLogs).where(eq(activityLogs.userId, user.id)).orderBy(desc(activityLogs.createdAt)).limit(10),
+    ]);
+
+    return {
+      projects: p?.n ?? 0,
+      assets: a?.n ?? 0,
+      storageBytes: Number(s?.bytes ?? 0),
+      recentAssets: recent.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+      recentActivity: activity.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+    };
+  });
+}

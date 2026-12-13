@@ -1,0 +1,86 @@
+import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import cookie from "@fastify/cookie";
+import helmet from "@fastify/helmet";
+import multipart from "@fastify/multipart";
+import rateLimit from "@fastify/rate-limit";
+import { ZodError } from "zod";
+import { sql, type Database } from "@drama/database";
+import type { AppConfig } from "./config.js";
+import { SESSION_COOKIE, resolveSession } from "./lib/auth.js";
+import { HttpError } from "./lib/errors.js";
+import { LocalStorage } from "./lib/storage.js";
+import { assetRoutes } from "./routes/assets.js";
+import { authRoutes } from "./routes/auth.js";
+import { dashboardRoutes } from "./routes/dashboard.js";
+import { projectRoutes } from "./routes/projects.js";
+
+export interface AppContext { db: Database; storage: LocalStorage; config: AppConfig }
+
+/** Chemins masqués dans tous les journaux : secrets, mots de passe, cookies, clés API. */
+export const REDACT_PATHS = [
+  "req.headers.cookie", "req.headers.authorization", "req.headers['x-api-key']",
+  "res.headers['set-cookie']", "*.password", "*.passwordHash", "*.apiKey", "*.token", "*.secret",
+];
+
+export async function buildApp(config: AppConfig, db: Database, opts: { logger?: boolean; logStream?: NodeJS.WritableStream } = {}): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: opts.logger === false ? false : {
+      level: config.isProd ? "info" : "debug",
+      redact: { paths: REDACT_PATHS, censor: "[masqué]" },
+      ...(opts.logStream ? { stream: opts.logStream } : {}),
+    },
+    trustProxy: config.isProd,
+    bodyLimit: 1024 * 1024,
+  });
+
+  const storage = new LocalStorage(config.STORAGE_DIR);
+  await storage.init();
+  const ctx: AppContext = { db, storage, config };
+
+  await app.register(helmet, { contentSecurityPolicy: false });
+  await app.register(cookie);
+  await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
+  const maxFile = Math.max(config.MAX_IMAGE_MB, config.MAX_AUDIO_MB, config.MAX_VIDEO_MB) * 1024 * 1024;
+  await app.register(multipart, { limits: { files: 1, fields: 10, fileSize: maxFile, fieldSize: 10_000 } });
+
+  app.decorateRequest("user", null);
+
+  // Protection CSRF : toute requête qui modifie quelque chose doit venir du front autorisé.
+  const allowedOrigin = new URL(config.WEB_ORIGIN).origin;
+  app.addHook("onRequest", async (req) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return;
+    const origin = req.headers.origin;
+    if (origin && origin !== allowedOrigin) throw new HttpError(403, "bad_origin", "Origine non autorisée");
+  });
+
+  app.addHook("preHandler", async (req) => {
+    req.user = await resolveSession(db, req.cookies[SESSION_COOKIE]);
+  });
+
+  app.setErrorHandler((err: FastifyError | Error, req, reply) => {
+    if (err instanceof ZodError) {
+      return reply.code(400).send({ error: "validation", message: "Données invalides",
+        issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
+    }
+    if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+    const status = (err as FastifyError).statusCode ?? 500;
+    if (status === 413 || (err as FastifyError).code === "FST_REQ_FILE_TOO_LARGE") {
+      return reply.code(413).send({ error: "too_large", message: "Fichier trop volumineux" });
+    }
+    if (status < 500) return reply.code(status).send({ error: "request", message: err.message });
+    req.log.error({ err }, "Erreur serveur");
+    return reply.code(500).send({ error: "internal", message: "Erreur interne" });
+  });
+
+  app.get("/api/health", async () => {
+    await db.execute(sql`select 1`);
+    return { status: "ok", db: "ok" };
+  });
+
+  await app.register(async (s) => authRoutes(s, ctx));
+  await app.register(async (s) => projectRoutes(s, ctx));
+  await app.register(async (s) => assetRoutes(s, ctx));
+  await app.register(async (s) => dashboardRoutes(s, ctx));
+
+  return app;
+}

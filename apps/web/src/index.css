@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #101010;
+  --color-panel: #1c1c1c;
+  --color-line: #2c2c2c;
+  --color-brand: #c8501e;
+  --color-brand-2: #e8692f;
+  --color-cream: #f5efe7;
+  --color-muted: #b3aca3;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html { font-size: 17px; }
+body {
+  @apply bg-ink text-cream antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible { outline: 3px solid var(--color-brand-2); outline-offset: 2px; }
+
+@utility card { @apply rounded-2xl border border-line bg-panel p-4; }
+@utility btn { @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 font-semibold transition active:scale-[0.98] disabled:opacity-50; }
+@utility btn-primary { @apply btn bg-brand text-cream hover:bg-brand-2; }
+@utility btn-ghost { @apply btn border border-line bg-transparent text-cream hover:border-brand; }
+@utility input { @apply min-h-12 w-full rounded-xl border border-line bg-ink px-4 text-cream placeholder:text-muted focus:border-brand focus:outline-none; }
+@utility label { @apply mb-1 block text-sm font-medium text-muted; }

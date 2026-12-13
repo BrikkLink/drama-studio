@@ -1,0 +1,34 @@
+# Architecture
+
+## Vue d'ensemble
+```
+Smartphone (PWA) ──HTTPS──► Caddy ──► API Fastify ─── PostgreSQL (source de vérité)
+                                        │       └── Redis/BullMQ (exécution, phase 6)
+                                        ├── worker-production ──► adaptateurs IA (phase 4)
+                                        └── worker-média ──► FFmpeg / ffprobe (phase 5)
+```
+Hébergement cible : VM Oracle Cloud Always Free (ARM, 2 OCPU / 12 Go). Pas de PC : l'« agent local » du cahier des charges est remplacé par un **worker média cloud** (mêmes règles : opérations typées en liste fermée, aucune commande arbitraire).
+
+## Monorepo (pnpm + Turborepo)
+| Dossier | Rôle |
+|---|---|
+| `apps/web` | React 19, Vite, Tailwind 4, TanStack Query, Zustand, GSAP — mobile-first |
+| `apps/backend` | API Fastify 5, TypeScript |
+| `packages/shared` | Schémas Zod et types partagés front/back |
+| `packages/database` | Schéma Drizzle ORM + migrations SQL versionnées |
+
+Les paquets `providers`, `production-engine`, `media-engine` et `apps/media-worker` seront créés dans leurs phases respectives (pas de dossiers vides).
+
+## Écart avec le cahier des charges : Drizzle au lieu de Prisma
+Prisma télécharge ses moteurs natifs depuis `binaries.prisma.sh` au moment de l'installation. Ce domaine est bloqué dans l'environnement de développement cloud utilisé. **Drizzle ORM** remplit le même rôle (schéma typé, migrations versionnées, relations, index, contraintes) en TypeScript pur, sans binaire externe — plus simple aussi sur la VM ARM.
+
+## Sécurité
+- Mots de passe : argon2id (m=19 Mio, t=2, p=1). Comparaison à temps constant même si l'email n'existe pas.
+- Sessions : jeton aléatoire 256 bits en cookie `httpOnly`, `SameSite=Lax`, `Secure` en production ; seul son SHA-256 est stocké ; déconnexion = suppression côté serveur.
+- Inscription : ouverte uniquement pour le 1er compte (sauf `ALLOW_REGISTRATION=true`).
+- CSRF : toute requête modifiante venant d'une autre origine que `WEB_ORIGIN` est refusée.
+- Limitation de débit : 300 req/min global, 10/min sur inscription et connexion.
+- Journaux : cookies, en-têtes d'auth, mots de passe, clés et jetons masqués automatiquement.
+- Imports : type détecté sur le contenu réel (magic bytes), limites de taille par type, SVG servi avec `CSP: sandbox`, `nosniff` partout. Les médias ne sont jamais exécutés.
+- Stockage : fichiers adressés par SHA-256, jamais réécrits ; chemins validés par expression stricte (aucune sortie du dossier de stockage).
+- Aucune suppression définitive : archivage uniquement.
