@@ -58,7 +58,7 @@ log "Paquets système"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
-  ca-certificates curl git ffmpeg postgresql caddy iptables-persistent openssl xz-utils
+  ca-certificates curl git ffmpeg postgresql caddy iptables-persistent openssl xz-utils restic rclone
 
 # ---------- Node.js (archive officielle, vérifiée par SHA-256) ----------
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" != "$NODE_MAJOR" ]; then
@@ -131,6 +131,28 @@ chown root:drama "$CONF_DIR/api.env" && chmod 640 "$CONF_DIR/api.env"
 chown root:drama "$CONF_DIR" && chmod 750 "$CONF_DIR"
 chmod 600 "$CONF_DIR/install.conf" "$CONF_DIR/db.secret"
 
+# ---------- Sauvegardes ----------
+# Mot de passe de chiffrement des sauvegardes : généré une seule fois, JAMAIS écrasé.
+# Sans lui, les sauvegardes sont illisibles : il doit être recopié hors de la machine.
+if [ ! -s "$CONF_DIR/backup.secret" ]; then
+  umask 077; openssl rand -base64 32 > "$CONF_DIR/backup.secret"; umask 022
+  log "Mot de passe de sauvegarde créé : $CONF_DIR/backup.secret (à recopier en lieu sûr)"
+fi
+chmod 600 "$CONF_DIR/backup.secret"
+if [ ! -f "$CONF_DIR/backup.env" ]; then
+  cat > "$CONF_DIR/backup.env" <<'BENV'
+# Copie hors machine (obligatoire en production). Exemples :
+#   REMOTE_REPO="rclone:gdrive:drama-studio-backups"         (Google Drive via rclone)
+#   REMOTE_REPO="b2:nom-du-bucket:drama-studio"              (Backblaze B2 ; + B2_ACCOUNT_ID / B2_ACCOUNT_KEY)
+#   REMOTE_REPO="s3:https://<namespace>.compat.objectstorage.<region>.oraclecloud.com/<bucket>"
+#                                                            (Oracle Object Storage ; + AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY)
+REMOTE_REPO=""
+# RCLONE_CONFIG=/etc/drama-studio/rclone.conf
+BENV
+  chmod 600 "$CONF_DIR/backup.env"
+fi
+mkdir -p "$DATA_DIR/backups" && chmod 700 "$DATA_DIR/backups"
+
 # ---------- Pare-feu de la VM (les images Oracle bloquent tout sauf SSH) ----------
 log "Pare-feu : ouverture 80/443"
 for port in 80 443; do
@@ -149,6 +171,7 @@ fi
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 install -m 755 "$SRC/update.sh" /usr/local/sbin/drama-update
 install -m 755 "$SRC/backup.sh" /usr/local/sbin/drama-backup
+install -m 755 "$SRC/restore.sh" /usr/local/sbin/drama-restore
 sed "s/__DOMAIN__/$DOMAIN/g" "$SRC/Caddyfile" > /etc/caddy/Caddyfile
 if [ -d /run/systemd/system ]; then
   install -m 644 "$SRC"/systemd/*.service "$SRC"/systemd/*.timer /etc/systemd/system/

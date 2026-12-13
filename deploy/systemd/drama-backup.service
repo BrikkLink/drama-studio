@@ -4,3 +4,6 @@ Description=DRAMA STUDIO AI — sauvegarde de la base
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/drama-backup
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=idle
