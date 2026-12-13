@@ -602,3 +602,57 @@ export const providerModels = pgTable("provider_models", {
   uniqueIndex("provider_models_adapter_model_uq").on(t.adapterId, t.modelId),
   index("provider_models_kind_idx").on(t.kind, t.available),
 ]);
+
+// ---------- Phase 4.2 : Prompt Factory (modèles de prompts versionnés, variables dynamiques) ----------
+
+export const promptCategory = pgEnum("prompt_category", [
+  "portrait", "full_body", "expression", "outfit", "environment", "object", "poster", "cinematic_shot",
+  "character_animation", "camera_move", "dialogue_scene", "walk", "run", "reaction", "interaction", "transition", "ambience_shot",
+  "voice", "dialogue", "ambience", "sound_effect", "music", "narration",
+]);
+
+/** Modèle de prompt réutilisable. Le texte est dans prompt_template_versions ; current_version_id = version utilisée. */
+export const promptTemplates = pgTable("prompt_templates", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  name: text("name").notNull(),
+  description: text("description"),
+  category: promptCategory("category").notNull(),
+  outputKind: generationKind("output_kind").notNull(),
+  currentVersionId: uuid("current_version_id").references((): AnyPgColumn => promptTemplateVersions.id, { onDelete: "restrict" }),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  index("prompt_templates_owner_idx").on(t.ownerId, t.archivedAt, t.updatedAt),
+  foreignKey({ name: "prompt_templates_current_same_template_fk", columns: [t.currentVersionId, t.id], foreignColumns: [promptTemplateVersions.id, promptTemplateVersions.templateId] }).onDelete("restrict"),
+  check("prompt_templates_name_len", sql`char_length(${t.name}) between 1 and 200`),
+  // La catégorie doit correspondre au type de sortie (même règle que dans @drama/shared).
+  check("prompt_templates_category_kind", sql`(${t.outputKind} = 'image' and ${t.category} in ('portrait','full_body','expression','outfit','environment','object','poster','cinematic_shot'))
+    or (${t.outputKind} = 'video' and ${t.category} in ('character_animation','camera_move','dialogue_scene','walk','run','reaction','interaction','transition','ambience_shot'))
+    or (${t.outputKind} = 'voice' and ${t.category} in ('voice','dialogue','ambience','sound_effect','music','narration'))`),
+]);
+
+/** Version immuable d'un modèle : texte, variables, paramètres, modèles compatibles, statut de validation. */
+export const promptTemplateVersions = pgTable("prompt_template_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  templateId: uuid("template_id").notNull().references(() => promptTemplates.id, { onDelete: "restrict" }),
+  version: integer("version").notNull(),
+  body: text("body").notNull(),
+  /** [{ name, required, default, description }] — uniquement les variables présentes dans le texte. */
+  variables: jsonb("variables").notNull().default([]),
+  params: jsonb("params").notNull().default({}),
+  /** ["fournisseur/modèle", …] — vérifiés contre le catalogue à l'enregistrement. */
+  compatibleModels: jsonb("compatible_models").notNull().default([]),
+  status: referenceStatus("status").notNull().default("draft"),
+  note: text("note"),
+  validatedAt: ts("validated_at"),
+  createdAt: createdAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("prompt_template_versions_uq").on(t.templateId, t.version),
+  uniqueIndex("prompt_template_versions_id_template_uq").on(t.id, t.templateId),
+  check("prompt_template_versions_version_pos", sql`${t.version} > 0`),
+  check("prompt_template_versions_body_len", sql`char_length(${t.body}) between 1 and 20000`),
+  check("prompt_template_versions_json_shapes", sql`jsonb_typeof(${t.variables}) = 'array' and jsonb_typeof(${t.params}) = 'object' and jsonb_typeof(${t.compatibleModels}) = 'array'`),
+  check("prompt_template_versions_validated_at", sql`(${t.status} = 'validated') = (${t.validatedAt} is not null)`),
+]);

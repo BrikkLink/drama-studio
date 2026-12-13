@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
 **Mis à jour :** 13/12/2026
-**Phase actuelle :** 4.1 — Provider Hub (migration 0004, chiffrement des clés, faux adaptateur) ✅ terminée — **en attente de validation avant la 4.2**
-**Prochaine étape :** 4.2 Prompt Factory (après validation du rapport 4.1) ; en parallèle, mise en ligne Oracle (attend la VM)
+**Phase actuelle :** 4.2 — Prompt Factory ✅ terminée — **en attente de validation avant la 4.3**
+**Prochaine étape :** 4.3 moteur de génération (file, reprises, budgets) avec adaptateurs simulés, après validation du rapport 4.2 ; en parallèle, mise en ligne Oracle (attend la VM)
 
-**Avancement estimé :** MVP ≈ 30 % · produit complet ≈ 15 % (la génération IA, la production et le montage ne sont pas commencés)
+**Avancement estimé :** MVP ≈ 36 % · produit complet ≈ 18 % (la génération IA, la production et le montage ne sont pas commencés)
 
 ## Terminé (avec preuve)
 | Fonctionnalité | Preuve |
@@ -23,6 +23,8 @@
 | **Provider Hub** : clés API chiffrées AES-256-GCM, jamais renvoyées / journalisées / sauvegardées en clair, remplacement, révocation, vérification, blocage par fournisseur | `providers.test.ts` (30), `providers.py` |
 | Trousseau versionné : rotation sans perte, mauvaise clé détectée, clé perdue → seules les clés API à ressaisir | `providers.test.ts` « rotation et récupération », `docs/RECOVERY.md` |
 | Migration 0004 sur base remplie sans perte (md5 de chaque table identique) | `migration.test.ts` (4) + copie de la prod simulée 0001 → 0004 |
+| Vérifications 4.1 : copie externe du trousseau, rotation interrompue puis reprise, droits root:drama 640, fuites (en-têtes, 500, Caddy, PostgreSQL) | `leaks.test.ts` (7), `tests/system/*`, `docs/RECOVERY.md` |
+| **Prompt Factory** : modèles versionnés, variables dynamiques, injection des fiches et des références validées, compatibilité modèles, aperçu, rendu final | `prompts.test.ts` (25), `prompt_factory.py` |
 
 ## Migrations
 | Fichier | Contenu |
@@ -32,21 +34,22 @@
 | `0002_character_vault` | 11 tables (personnages, références, tenues, expressions, voix, saisons, épisodes, distribution) |
 | `0003_world_builder_scenes` | 13 tables (décors, variantes, angles, objets, références de décor, liens projets/épisodes, séquences, scènes, personnages et références de scène) + clés composées ajoutées au Character Vault |
 | `0004_providers_hub` | 3 tables (comptes fournisseurs, clés chiffrées, catalogue) — ajouts uniquement |
+| `0005_prompt_factory` | 2 tables (modèles de prompts, versions) — ajouts uniquement |
 
 Vérifiées : base vide → 0003, et **mise à niveau d'une vraie sauvegarde en 0002 avec données** → 0003 (données conservées, intégrité OK).
 
 ## Tests (dernier passage : 13/12/2026)
-- Backend : **130 / 130** — `api` 25 · `characters` 35 · `isolation` 9 (76 routes attaquées + 29 attaques par le corps) · `world` 27 · `providers` 30 · `migration` 4
-- Navigateur (format téléphone) : `mobile_flow.py` ✅ · `character_vault.py` ✅ · `world_builder.py` ✅ · `providers.py` ✅
+- Backend : **162 / 162** — `api` 25 · `characters` 35 · `isolation` 9 (87 routes attaquées + 41 attaques par le corps) · `world` 27 · `providers` 30 · `leaks` 7 · `migration` 4 · `prompts` 25
+- Navigateur (format téléphone) : `mobile_flow.py` ✅ · `character_vault.py` ✅ · `world_builder.py` ✅ · `providers.py` ✅ · `prompt_factory.py` ✅
 - Sauvegarde / restauration : ✅ (voir RECOVERY.md)
 - **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle, `drama-credentials` dans son emballage systemd/sudo (testé en direct)
-- **Aucune génération réelle, aucun appel à un fournisseur, aucun déploiement** en phase 4.1
+- **Aucune génération réelle, aucun appel à un fournisseur, aucun déploiement** en phases 4.1 et 4.2
 
 ## Restant
 - Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
 - Phase 2b : Asset Vault (tags, collections, favoris, nouvelles versions, métadonnées)
 - Phase 3 : Prompt Factory, plans (shots), export JSON/PDF du storyboard
-- Phase 4.2 Prompt Factory · 4.3 moteur (file, reprises, budgets) · 4.4–4.6 vrais adaptateurs (Cloudflare, PixVerse, Piper) · 4.7 coûts
+- 4.3 moteur (file, reprises, budgets) · 4.4–4.6 vrais adaptateurs (Cloudflare, PixVerse, Piper) · 4.7 coûts
 - Phases 5 à 8 : worker média FFmpeg, production, Final Cut, stabilisation
 - Avant mise en ligne : les 4 correctifs listés dans le dossier de préproduction (clés B2 dans backup.env, accès aux métadonnées Oracle, état « dernière sauvegarde », restauration de contrôle mensuelle)
 

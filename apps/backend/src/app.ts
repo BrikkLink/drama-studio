@@ -19,6 +19,7 @@ import { passkeyRoutes } from "./routes/passkeys.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { projectRoutes } from "./routes/projects.js";
 import { providerRoutes } from "./routes/providers.js";
+import { promptRoutes } from "./routes/prompts.js";
 import { createRegistry } from "@drama/providers";
 import { loadKeyring } from "./lib/crypto.js";
 import { syncCatalog, type ProvidersContext } from "./lib/providers.js";
@@ -131,6 +132,7 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   await app.register(async (s) => environmentRoutes(s, ctx));
   await app.register(async (s) => sceneRoutes(s, ctx));
   await app.register(async (s) => providerRoutes(s, ctx));
+  await app.register(async (s) => promptRoutes(s, ctx));
 
   return app;
 }

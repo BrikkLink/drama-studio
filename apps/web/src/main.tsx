@@ -19,6 +19,8 @@ import { EpisodePage } from "./pages/EpisodePage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { ProvidersPage } from "./pages/ProvidersPage";
+import { PromptsPage } from "./pages/PromptsPage";
+import { PromptPage } from "./pages/PromptPage";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
 
@@ -29,6 +31,7 @@ const PAGES: Record<string, React.ReactNode> = {
   "/environments": <EnvironmentsPage />,
   "/assets": <AssetsPage />,
   "/settings": <SettingsPage />,
+  "/prompts": <PromptsPage />,
 };
 
 function App() {
@@ -47,6 +50,7 @@ function App() {
         <Route path="/environments/:id" element={<EnvironmentPage />} />
         <Route path="/episodes/:id" element={<EpisodePage />} />
         <Route path="/settings/providers" element={<ProvidersPage />} />
+        <Route path="/prompts/:id" element={<PromptPage />} />
         <Route path="*" element={<DashboardPage />} />
       </Route>
     </Routes>

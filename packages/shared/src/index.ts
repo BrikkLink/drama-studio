@@ -304,3 +304,4 @@ export interface ProviderModelInfo {
   adapterId: string; modelId: string; kind: GenerationKind; label: string; simulated: boolean;
   capabilities: Record<string, unknown>; pricing: Record<string, unknown> | null;
 }
+export * from "./prompts.js";

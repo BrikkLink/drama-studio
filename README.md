@@ -13,6 +13,7 @@ Studio personnel de production audiovisuelle assistée par IA (mini-séries, fil
 - Connexion par empreinte digitale, session d'un an
 - World Builder (décors, variantes, angles, objets) et structure épisode → séquences → scènes
 - Provider Hub : clés API chiffrées (AES-256-GCM versionné), vérification, révocation, catalogue — avec adaptateurs **simulés** uniquement (aucune génération réelle à ce stade)
+- Prompt Factory : modèles de prompts versionnés à variables dynamiques, remplis automatiquement depuis les personnages, décors et scènes, avec références visuelles jointes et compatibilité des modèles (aucune génération à ce stade)
 - Dashboard avec chiffres réels uniquement
 
 ## Démarrage rapide

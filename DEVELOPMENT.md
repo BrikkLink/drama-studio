@@ -29,6 +29,7 @@ python3 tests/e2e/mobile_flow.py     http://localhost:4173 <SETUP_CODE> apps/bac
 python3 tests/e2e/character_vault.py http://localhost:4173 <SETUP_CODE> apps/backend/test/fixtures [captures/]
 python3 tests/e2e/world_builder.py   http://localhost:4173 <SETUP_CODE> apps/backend/test/fixtures [captures/]
 python3 tests/e2e/providers.py       http://localhost:4173 <SETUP_CODE> [captures/]
+python3 tests/e2e/prompt_factory.py  http://localhost:4173 <SETUP_CODE> apps/backend/test/fixtures [captures/]
 ```
 Chaque script attend une base vide (il crée le premier compte). L'API de test doit recevoir un trousseau jetable :
 ```bash
@@ -45,3 +46,9 @@ CREDENTIALS_KEYRING="v1=$(openssl rand -base64 32)"   # jamais une clé de produ
 - Aucune fausse donnée ni faux bouton : une section non construite affiche « Non disponible — Phase X ».
 - Jamais de secret dans le code, les logs ou le front.
 - Tenir PROJECT_STATUS.md et CHANGELOG.md à jour à chaque phase.
+
+## Vérifications système (base jetable / root)
+```bash
+DATABASE_URL=postgresql://…/base_jetable bash tests/system/rotation_interrupt.sh 600   # kill -9 pendant une rotation, puis reprise
+sudo bash tests/system/keyring_permissions.sh                                          # droits réels root:drama 640
+```

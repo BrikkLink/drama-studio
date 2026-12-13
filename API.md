@@ -101,3 +101,18 @@ Aucune route ne renvoie une clé API (seulement ses 4 derniers caractères). Lim
 | POST 🔒 | `/provider-accounts/:id/credentials` | `{ apiKey }` remplace la clé (l'ancienne est effacée) puis vérifie |
 | POST 🔒 | `/provider-accounts/:id/check` | Vérification gratuite (aucune génération). 409 sans clé ou clé illisible |
 | POST 🔒 | `/provider-accounts/:id/revoke` | `{ confirm: true }` efface la clé ; le compte repasse « non configuré » |
+
+## Prompt Factory (phase 4.2)
+Aucune route ne lance de génération ni ne contacte de fournisseur.
+| Méthode | Route | Description |
+|---|---|---|
+| GET 🔒 | `/prompts?q=&category=&kind=image\|video\|voice&model=fournisseur/modèle&archived=true` | Bibliothèque ; `model` = seulement les modèles dont la version en usage le déclare compatible |
+| POST 🔒 | `/prompts` | `{ name, description?, category, body, variables?, params?, compatibleModels?, note? }` → 201, version 1 brouillon en usage. 400 `template_syntax` / `incompatible_model` |
+| GET 🔒 | `/prompts/:id` | Modèle + toutes ses versions |
+| PATCH 🔒 | `/prompts/:id` | `{ name?, description?, category? }` (même type seulement : 400 `category_kind`) |
+| POST 🔒 | `/prompts/:id/versions` | Nouvelle version mise en usage. 409 `validated_version` si la version en usage est validée, sauf `confirmReplaceValidated: true` |
+| POST 🔒 | `/prompts/:id/current` | `{ versionId, confirmReplaceValidated? }` ; 400 `rejected_version` |
+| POST 🔒 | `/prompts/:id/versions/:versionId/validate` · `/reject` | Rejet de la version en usage refusé (400 `current_version`) |
+| POST 🔒 | `/prompts/:id/archive` (`{ confirm }` si validé) · `/restore` · `/duplicate` | Archivage réversible ; duplication en brouillon |
+| POST 🔒 | `/prompts/:id/preview` | Contexte `{ versionId?, sceneId?, characterId?, outfitId?, expressionId?, environmentId?, variantId?, angleId?, projectId?, inputs: { nom: valeur }, model? }` → texte, segments, variables manquantes, références jointes, avertissements |
+| POST 🔒 | `/prompts/:id/render` | Même contexte → `{ prompt }` complet ; 422 `missing_variables` (variables nommées) ; 400 version rejetée |

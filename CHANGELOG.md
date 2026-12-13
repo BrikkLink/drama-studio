@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 — 13/12/2026 — Phase 4.2 : Prompt Factory
+- Migration `0005_prompt_factory` (ajouts seuls) : `prompt_templates`, `prompt_template_versions`, type `prompt_category` ; clé composée de la version en usage, catégorie ↔ type imposé en base
+- Moteur partagé serveur / écran : `{{ variable }}`, 38 variables de fiches + saisies libres, valeurs par défaut, facultatives, rendu en une passe (sans injection)
+- Injection automatique des fiches (personnage, tenue, expression, décor, variante, angle, scène, projet) et des références visuelles validées ; excédent d'images signalé selon le modèle
+- Compatibilité modèles vérifiée contre le catalogue ; versions avec les mêmes protections que les références ; aperçu et rendu final (422 si variable manquante)
+- Interface « Prompt Factory » (bibliothèque, éditeur, aperçu, versions) ; section activée dans la navigation
+- Tests : `prompts.test.ts` (25), isolation étendue (11 routes + 12 attaques par le corps), test navigateur `prompt_factory.py`
+
+## 0.5.1 — 13/12/2026 — Phase 4.1 : vérifications complémentaires
+- Copie externe du trousseau vérifiable par empreintes (`drama-credentials fingerprints --compare`) ; preuve que les sauvegardes n'en contiennent pas
+- Interruption brutale d'une rotation puis reprise (`tests/system/rotation_interrupt.sh`) ; droits réels root:drama 640 (`tests/system/keyring_permissions.sh`)
+- Fuites : en-têtes (vraie socket, `no-store`), erreurs 500 sans valeurs SQL, valeurs des paramètres d'URL masquées, SDK bavard simulé, Caddy et PostgreSQL vérifiés ; `install.sh` : PostgreSQL ne journalise jamais les valeurs (`leaks.test.ts`, 7)
+
 ## 0.5.0 — 13/12/2026 — Phase 4.1 : Provider Hub (fournisseurs simulés uniquement)
 - Migration `0004_providers_hub` (ajouts seuls) : `provider_accounts`, `provider_credentials`, `provider_models` ; clé composée (compte, utilisateur), une seule clé active par compte, chiffré effacé à la révocation (CHECK)
 - Chiffrement AES-256-GCM des clés API, trousseau de clés maîtresses versionné hors base (`/etc/drama-studio/credentials.keys`, jamais écrasé ni sauvegardé), empreinte de clé, données associées liant chaque chiffré à sa ligne/compte/utilisateur

@@ -23,6 +23,8 @@ const SELF_SCOPED = new Set([
   "GET /api/characters", "POST /api/characters", "GET /api/environments", "POST /api/environments",
   // Provider Hub : la liste et la création sont limitées au compte connecté (aucun identifiant de ressource).
   "GET /api/providers", "GET /api/providers/models", "POST /api/provider-accounts",
+  // Prompt Factory : liste et création limitées au compte connecté.
+  "GET /api/prompts", "POST /api/prompts",
 ]);
 
 /** Une attaque par route protégée : clé = « MÉTHODE motif-de-route ». */
@@ -107,6 +109,18 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "POST /api/provider-accounts/:id/credentials": { url: `/api/provider-accounts/${a.providerAccount}/credentials`, body: { apiKey: "fake_ok_pirate-de-b-123456" } },
     "POST /api/provider-accounts/:id/check": { url: `/api/provider-accounts/${a.providerAccount}/check` },
     "POST /api/provider-accounts/:id/revoke": { url: `/api/provider-accounts/${a.providerAccount}/revoke`, body: { confirm: true } },
+    // ---- Prompt Factory (phase 4.2)
+    "GET /api/prompts/:id": { url: `/api/prompts/${a.prompt}` },
+    "PATCH /api/prompts/:id": { url: `/api/prompts/${a.prompt}`, body: { name: "Piraté" } },
+    "POST /api/prompts/:id/versions": { url: `/api/prompts/${a.prompt}/versions`, body: { body: "piraté {{character.name}}", confirmReplaceValidated: true } },
+    "POST /api/prompts/:id/current": { url: `/api/prompts/${a.prompt}/current`, body: { versionId: a.promptVersion, confirmReplaceValidated: true } },
+    "POST /api/prompts/:id/versions/:versionId/validate": { url: `/api/prompts/${a.prompt}/versions/${a.promptVersion}/validate` },
+    "POST /api/prompts/:id/versions/:versionId/reject": { url: `/api/prompts/${a.prompt}/versions/${a.promptVersion}/reject` },
+    "POST /api/prompts/:id/archive": { url: `/api/prompts/${a.prompt}/archive`, body: { confirm: true } },
+    "POST /api/prompts/:id/restore": { url: `/api/prompts/${a.prompt}/restore` },
+    "POST /api/prompts/:id/duplicate": { url: `/api/prompts/${a.prompt}/duplicate` },
+    "POST /api/prompts/:id/preview": { url: `/api/prompts/${a.prompt}/preview`, body: { characterId: b.character } },
+    "POST /api/prompts/:id/render": { url: `/api/prompts/${a.prompt}/render`, body: { characterId: b.character } },
   };
 }
 
@@ -141,6 +155,19 @@ function bodyAttacks(): Array<{ name: string; method: string; url: string; body:
     { name: "épingler une référence de personnage de A", method: "POST", url: `/api/scenes/${b.scene}/references`, body: { characterReferenceId: a.reference } },
     { name: "épingler une référence de décor de A", method: "POST", url: `/api/scenes/${b.scene}/references`, body: { environmentReferenceId: a.envRef } },
     { name: "réordonner avec les séquences de A", method: "POST", url: `/api/episodes/${b.episode}/sequences/order`, body: { ids: [b.sequence, a.sequence] } },
+    // Prompt Factory : B prend SON modèle et essaie d'y injecter les fiches de A.
+    { name: "aperçu avec le personnage de A", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { characterId: a.character } },
+    { name: "aperçu avec la scène de A", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { sceneId: a.scene } },
+    { name: "aperçu avec le décor de A", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { environmentId: a.env } },
+    { name: "aperçu avec la tenue de A sur son personnage", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { characterId: b.character, outfitId: a.outfit } },
+    { name: "aperçu avec l'expression de A", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { characterId: b.character, expressionId: a.expression } },
+    { name: "aperçu avec la variante de A sur son décor", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { environmentId: b.env, variantId: a.variant } },
+    { name: "aperçu avec l'angle de A", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { environmentId: b.env, angleId: a.angle } },
+    { name: "aperçu avec le projet de A", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { projectId: a.project } },
+    { name: "aperçu de sa version… avec l'id de version de A", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { versionId: a.promptVersion } },
+    { name: "rendu final avec la scène de A", method: "POST", url: `/api/prompts/${b.prompt}/render`, body: { sceneId: a.scene } },
+    { name: "mettre en usage une version de A dans son modèle", method: "POST", url: `/api/prompts/${b.prompt}/current`, body: { versionId: a.promptVersion, confirmReplaceValidated: true } },
+    { name: "valider une version de A via son modèle", method: "POST", url: `/api/prompts/${b.prompt}/versions/${a.promptVersion}/validate`, body: {} },
   ];
 }
 
@@ -157,6 +184,7 @@ async function snapshotA() {
     asset: await get(`/api/assets/${a.image}`),
     passkeys: await get("/api/auth/passkeys"),
     providerAccount: await get(`/api/provider-accounts/${a.providerAccount}`),
+    prompt: await get(`/api/prompts/${a.prompt}`),
   });
 }
 
@@ -197,6 +225,9 @@ beforeAll(async () => {
     await call(cookie, "POST", `/api/scenes/${store.scene}/characters`, { characterId: store.character });
     store.sceneRefLink = (await call(cookie, "POST", `/api/scenes/${store.scene}/references`, { environmentReferenceId: store.envRef })).json().item.id;
     store.providerAccount = (await call(cookie, "POST", "/api/provider-accounts", { adapterId: "simulated-image", apiKey: `fake_ok_secret-de-${who}-0011223344` })).json().account.id;
+    const tpl = (await call(cookie, "POST", "/api/prompts", { name: `Prompt ${who}`, category: "portrait", body: `Portrait de {{character.name}} par ${who}` })).json().template;
+    store.prompt = tpl.id;
+    store.promptVersion = tpl.currentVersion.id;
   }
   // Passkey de A, insérée directement (la création réelle exige un authentificateur, testée en E2E).
   a.passkey = "cGFzc2tleS1kZS1h";
@@ -287,6 +318,10 @@ describe("le compte B ne peut rien faire sur les ressources du compte A", () => 
     const providersB = (await call(B, "GET", "/api/providers")).body;
     expect(providersB).not.toContain(a.providerAccount);
     expect(providersB).not.toContain("secret-de-A");
+    const promptsB = (await call(B, "GET", "/api/prompts")).body;
+    expect(promptsB).not.toContain(a.prompt);
+    expect(promptsB).not.toContain("Prompt A");
+    expect((await call(B, "GET", "/api/prompts?archived=true")).json().items).toEqual([]);
   });
 
   it("le fichier de A n'est pas téléchargeable par B, même en devinant le numéro de version", async () => {

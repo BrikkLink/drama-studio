@@ -88,8 +88,18 @@ Uniquement des ajouts : 3 types, 3 tables. Aucune table existante modifiée.
 Note : comme pour `0003`, l'ordre de `0004` a été ajusté (index uniques avant la clé composée) ; `drizzle-kit generate` confirme « No schema changes ».
 Vérifiée : base vide → 0004 ; base remplie en 0003 → 0004 (empreinte md5 de chaque table existante identique, test `migration.test.ts`) ; copie de la base de production simulée 0001 → 0004 (9 tables identiques).
 
+## Prompt Factory (migration 0005, phase 4.2)
+Uniquement des ajouts : 1 type (`prompt_category`, 23 catégories), 2 tables. Aucune table existante modifiée.
+| Table | Rôle | Garanties |
+|---|---|---|
+| `prompt_templates` | Modèle de prompt : nom, description, catégorie, type de sortie (`generation_kind`), version en usage, archivage | **clé composée** (`current_version_id`, `id`) → la version en usage appartient au modèle ; **catégorie ↔ type** imposé par CHECK (identique au code partagé, vérifié par test) ; nom 1–200 caractères |
+| `prompt_template_versions` | Version immuable : texte, variables (JSONB), paramètres (JSONB), modèles compatibles (JSONB), statut (`reference_status`), note | unique (`template_id`, `version`) et (`id`, `template_id`) ; numéro > 0 ; texte 1–20 000 caractères ; formes JSON (tableau / objet) ; `validated_at` renseigné ⇔ validée |
+
+Ordre de `0005` ajusté à la main comme `0003`/`0004` ; `drizzle-kit generate` : « No schema changes ».
+Vérifiée : base vide → 0005 ; base remplie en 0003 → 0005 (`migration.test.ts`, empreintes identiques) ; copie de la production simulée 0001 → 0005 (9 tables identiques, original intact).
+
 ## Tables prévues (phases suivantes)
-shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompt_templates, prompt_template_versions, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
+shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 
 ## Commandes
 ```bash

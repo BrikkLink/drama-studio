@@ -67,3 +67,15 @@ Voir `docs/RECOVERY.md` : base + médias, chiffrées (restic), dépôt local + d
 | Caddy | aucun journal d'accès (pas de directive `log`) | Caddyfile de production lancé devant l'API : 0 ligne d'accès, 0 secret |
 | PostgreSQL | la clé API n'y entre jamais en clair ; `install.sh` fixe `log_parameter_max_length = 0` (et `_on_error`) | journal de la journée : 0 secret ; avec journalisation de toutes les requêtes : 38 requêtes avec valeurs sans le réglage, 0 avec |
 | Sauvegardes | uniquement du chiffré, trousseau exclu | voir `docs/RECOVERY.md` |
+
+## Prompt Factory (phase 4.2)
+- **Moteur commun** (`packages/shared/src/prompts.ts`), utilisé à l'identique par le serveur et l'écran : analyse `{{ chemin }}`, catalogue des 38 variables, rendu.
+  - Uniquement du remplacement de texte : ni condition, ni boucle, ni code. Variables inconnues ou mal formées refusées à l'enregistrement.
+  - Rendu en **une passe** : une valeur de fiche contenant `{{…}}` est insérée telle quelle (pas d'injection de variable).
+  - Ordre de remplissage : fiche → saisie libre (`input.*`) → valeur par défaut. Facultative vide → rien ; obligatoire vide → `⟦nom⟧` dans l'aperçu et refus du rendu final (422, variables nommées).
+- **Sources** (`apps/backend/src/lib/prompts.ts`) : personnage (+ tenue, expression), décor (+ variante, angle), scène (titre, description = action, personnages présents), projet. La scène fixe décor, variante, angle et projet ; un personnage seul dans la scène est choisi automatiquement ; tout identifiant contradictoire est refusé (`context_conflict`, `character_not_in_scene`). Chaque identifiant est vérifié (propriétaire + appartenance : une tenue d'un autre personnage → 404).
+  - La scène ne stocke ni « action » ni « dialogue » : l'action = description de la scène ; le dialogue est une saisie libre (`input.dialogue`). Rien n'est inventé.
+- **Références visuelles jointes automatiquement** : références prioritaires du personnage et du décor, celles de la tenue / expression / variante / angle choisis, celles épinglées sur la scène — **seulement la version en usage et validée**. Les autres sont comptées et signalées.
+- **Compatibilité** : chaque version déclare ses modèles (`fournisseur/modèle`), vérifiés contre le catalogue à l'enregistrement (existant, disponible, même type). Aperçu avec un modèle non déclaré → 409. Si le modèle accepte moins d'images de référence qu'il n'y en a, l'excédent est **signalé**, jamais ignoré en silence.
+- **Versions** : mêmes règles que les références (une validée n'est jamais remplacée sans confirmation ; une rejetée ne peut pas être mise en usage ; la version en usage ne peut pas être rejetée ; archiver un modèle validé se confirme). Versions immuables, numérotées sous verrou.
+- **Aperçu et rendu n'écrivent rien** et ne contactent aucun fournisseur. Le rendu final est le texte que la phase 4.3 figera dans une demande de génération.

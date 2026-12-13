@@ -37,7 +37,9 @@ async function fingerprints(names: string[]) {
   return out;
 }
 
-describe("migration 0004 sur une copie remplie (0003)", () => {
+const NEW_TABLES = ["prompt_template_versions", "prompt_templates", "provider_accounts", "provider_credentials", "provider_models"];
+
+describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
   let before: Awaited<ReturnType<typeof fingerprints>>;
   let oldTables: string[] = [];
 
@@ -71,17 +73,19 @@ describe("migration 0004 sur une copie remplie (0003)", () => {
     expect(before.characters!.rows).toBe(1);
   });
 
-  it("applique 0004 : données existantes identiques octet pour octet, 3 nouvelles tables vides", async () => {
+  it("applique 0004 et suivantes : données existantes identiques octet pour octet, nouvelles tables vides", async () => {
     await runMigrations(DB_URL);
     const now = await tables();
-    expect(now).toHaveLength(36);
-    expect(now.filter((t) => !oldTables.includes(t)).sort()).toEqual(["provider_accounts", "provider_credentials", "provider_models"]);
+    expect(now.filter((t) => !oldTables.includes(t)).sort()).toEqual(NEW_TABLES);
+    expect(now).toHaveLength(33 + NEW_TABLES.length);
     expect(await fingerprints(oldTables)).toEqual(before);
-    for (const t of ["provider_accounts", "provider_credentials", "provider_models"]) {
+    for (const t of NEW_TABLES) {
       expect((await pool.query(`select count(*)::int as n from ${t}`)).rows[0].n).toBe(0);
     }
+    const journal = JSON.parse(await readFile(path.join(MIGRATIONS, "meta/_journal.json"), "utf8"));
     const applied = (await pool.query("select count(*)::int as n from drizzle.__drizzle_migrations")).rows[0].n;
-    expect(applied).toBe(5);
+    expect(applied).toBe(journal.entries.length);
+    expect(applied).toBeGreaterThanOrEqual(6);
   });
 
   it("rejouer les migrations ne change rien (idempotent)", async () => {
