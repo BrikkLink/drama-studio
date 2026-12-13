@@ -1,25 +1,16 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
-import {
-  Archive, ArrowLeft, Check, History, ImagePlus, Mic, Pencil, Plus, Shirt, Smile, Star, UserRound, X,
-} from "lucide-react";
+import { Archive, ArrowLeft, Mic, Pencil, Plus, Shirt, Smile, UserRound } from "lucide-react";
 import { OUTFIT_CATEGORIES, REFERENCE_KIND_LABELS, type ReferenceKind } from "@drama/shared";
-import { api, ApiError, errorMessage, fileUrl } from "../lib/api";
+import { api, errorMessage, fileUrl } from "../lib/api";
 import { AssetPicker } from "../components/AssetPicker";
-import { Area, ErrorText, Field, ListEditor, Sheet, StatusBadge, formText } from "../components/ui";
+import { ReferenceTile, useReferenceActions, type BaseReference } from "../components/references";
+import { Area, ErrorText, Field, ListEditor, Sheet, formText } from "../components/ui";
 
 // ----------------------------------------------------------------- types
 
-type Status = "draft" | "validated" | "rejected";
-interface RefVersion {
-  id: string; version: number; status: Status; note: string | null; createdAt: string; validatedAt: string | null;
-  assetId: string; assetVersion: number; width: number | null; height: number | null;
-}
-interface Reference {
-  id: string; kind: ReferenceKind; label: string | null; outfitId: string | null; expressionId: string | null;
-  isPriority: boolean; current: RefVersion | null; versions: RefVersion[];
-}
+interface Reference extends BaseReference { kind: ReferenceKind; outfitId: string | null; expressionId: string | null }
 interface Character {
   id: string; name: string; nickname: string | null; description: string | null; fictionalAge: string | null;
   personality: string | null; temperament: string | null; speechStyle: string | null; accent: string | null;
@@ -57,21 +48,6 @@ type Tab = (typeof TABS)[number]["id"];
 const MAIN_SLOTS: ReferenceKind[] = ["portrait", "front", "profile", "back", "full_body"];
 const EXTRA_KINDS: ReferenceKind[] = ["pose", "proportions", "other"];
 const OUTFIT_LABEL = { main: "Principale", alternative: "Alternative", seasonal: "Saisonnière" } as const;
-
-/**
- * Exécute une action sur une référence. Si le serveur répond qu'une version validée
- * serait remplacée (409), on demande confirmation puis on rejoue avec confirmation.
- */
-async function withConfirm(run: (confirm: boolean) => Promise<unknown>) {
-  try {
-    await run(false);
-  } catch (e) {
-    if (e instanceof ApiError && e.code === "validated_reference") {
-      if (!window.confirm(e.message)) return;
-      await run(true);
-    } else throw e;
-  }
-}
 
 // ----------------------------------------------------------------- page
 
@@ -197,53 +173,22 @@ function IdentityTab({ c, onSaved }: { c: Character; onSaved: () => void }) {
 
 // ----------------------------------------------------------------- références
 
-function ReferenceTile({ title, r, onAdd, onOpen }: { title: string; r?: Reference; onAdd: () => void; onOpen: (r: Reference) => void }) {
-  if (!r?.current) {
-    return (
-      <button onClick={onAdd} className="card flex h-full w-full flex-col items-center justify-center gap-2 border-dashed p-2 text-center hover:border-brand">
-        <span className="flex aspect-[3/4] w-full flex-col items-center justify-center gap-2 rounded-xl bg-ink text-muted">
-          <ImagePlus size={28} /><span className="text-xs">Ajouter</span>
-        </span>
-        <span className="text-sm font-medium">{title}</span>
-      </button>
-    );
-  }
-  return (
-    <button onClick={() => onOpen(r)} className="card flex h-full w-full flex-col gap-2 p-2 text-left hover:border-brand">
-      <span className="relative block">
-        <img src={fileUrl(r.current.assetId, r.current.assetVersion)} alt={title} loading="lazy" className="aspect-[3/4] w-full rounded-xl bg-ink object-cover" />
-        {r.isPriority && <Star size={18} className="absolute left-2 top-2 fill-brand-2 text-brand-2" aria-label="Prioritaire" />}
-      </span>
-      <span className="flex items-center justify-between gap-1 px-1">
-        <span className="truncate text-sm font-medium">{title}</span>
-        <span className="shrink-0 text-xs text-muted">v{r.current.version}</span>
-      </span>
-      <span className="px-1"><StatusBadge status={r.current.status} /></span>
-    </button>
-  );
-}
-
 type PickTarget = { kind: ReferenceKind; outfitId?: string; expressionId?: string; title: string };
 
-function useReferenceActions(characterId: string, onChange: () => void) {
-  const [picking, setPicking] = useState<PickTarget | null>(null);
-  const [open, setOpen] = useState<Reference | null>(null);
-  const picker = picking && (
-    <AssetPicker kind="image" title={picking.title} onClose={() => setPicking(null)}
-      onPick={async (assetId) => {
-        await api.post(`/api/characters/${characterId}/references`, {
-          kind: picking.kind, assetId, outfitId: picking.outfitId, expressionId: picking.expressionId,
-          label: picking.kind === "other" || picking.kind === "pose" ? picking.title : undefined,
-        });
-        onChange();
-      }} />
-  );
-  const sheet = open && <ReferenceSheet r={open} onClose={() => setOpen(null)} onChange={onChange} />;
-  return { setPicking, setOpen, ui: <>{picker}{sheet}</> };
+function useCharacterReferenceActions(characterId: string, onChange: () => void) {
+  return useReferenceActions<PickTarget>({
+    apiPrefix: "/api/references", onChange,
+    titleOf: (r) => r.label || REFERENCE_KIND_LABELS[(r as Reference).kind],
+    create: (t, assetId) => api.post(`/api/characters/${characterId}/references`, {
+      kind: t.kind, assetId, outfitId: t.outfitId, expressionId: t.expressionId,
+      label: t.kind === "other" || t.kind === "pose" ? t.title : undefined,
+    }),
+  });
 }
 
+
 function ReferencesTab({ characterId, refs, onChange }: { characterId: string; refs: Reference[]; onChange: () => void }) {
-  const actions = useReferenceActions(characterId, onChange);
+  const actions = useCharacterReferenceActions(characterId, onChange);
   const extra = refs.filter((r) => EXTRA_KINDS.includes(r.kind));
   return (
     <div className="space-y-5">
@@ -285,95 +230,13 @@ function ReferencesTab({ characterId, refs, onChange }: { characterId: string; r
   );
 }
 
-/** Détail d'une référence : versions, validation, retour arrière, nouvelle version. */
-function ReferenceSheet({ r, onClose, onChange }: { r: Reference; onClose: () => void; onChange: () => void }) {
-  const [error, setError] = useState<string | null>(null);
-  const [picking, setPicking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const title = r.label || REFERENCE_KIND_LABELS[r.kind];
-
-  const act = async (fn: () => Promise<unknown>) => {
-    setBusy(true); setError(null);
-    try { await fn(); onChange(); onClose(); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
-  };
-
-  return (
-    <Sheet title={title} onClose={onClose}>
-      {r.current && (
-        <img src={fileUrl(r.current.assetId, r.current.assetVersion)} alt={title} className="mx-auto mb-3 max-h-80 rounded-2xl object-contain" />
-      )}
-      <div className="mb-4 grid grid-cols-2 gap-2">
-        <button className="btn-primary text-sm" disabled={busy} onClick={() => setPicking(true)}><ImagePlus size={18} />Nouvelle version</button>
-        <button className="btn-ghost text-sm" disabled={busy}
-          onClick={() => void act(() => api.patch(`/api/references/${r.id}`, { isPriority: !r.isPriority }))}>
-          <Star size={18} className={r.isPriority ? "fill-brand-2 text-brand-2" : ""} />{r.isPriority ? "Prioritaire" : "Rendre prioritaire"}
-        </button>
-      </div>
-
-      <h3 className="mb-2 flex items-center gap-2 font-semibold"><History size={18} />Versions</h3>
-      <ul className="space-y-2">
-        {r.versions.map((v) => {
-          const isCurrent = v.id === r.current?.id;
-          return (
-            <li key={v.id} className={`flex items-center gap-3 rounded-xl border p-2 ${isCurrent ? "border-brand" : "border-line"}`}>
-              <img src={fileUrl(v.assetId, v.assetVersion)} alt={`version ${v.version}`} className="h-16 w-12 shrink-0 rounded-lg object-cover" />
-              <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                  v{v.version} <StatusBadge status={v.status} />{isCurrent && <span className="text-xs text-brand-2">utilisée</span>}
-                </p>
-                <p className="truncate text-xs text-muted">{new Date(v.createdAt).toLocaleString("fr-BE", { dateStyle: "short", timeStyle: "short" })}{v.note ? ` · ${v.note}` : ""}</p>
-              </div>
-              <div className="flex shrink-0 gap-1">
-                {v.status !== "validated" && (
-                  <button aria-label={`Valider la version ${v.version}`} title="Valider" className="rounded-lg p-2 text-emerald-300 hover:bg-panel" disabled={busy}
-                    onClick={() => void act(() => api.post(`/api/references/${r.id}/versions/${v.id}/validate`))}><Check size={18} /></button>
-                )}
-                {!isCurrent && v.status !== "rejected" && (
-                  <button aria-label={`Utiliser la version ${v.version}`} title="Utiliser" className="rounded-lg p-2 hover:bg-panel" disabled={busy}
-                    onClick={() => void act(() => withConfirm((confirm) => api.post(`/api/references/${r.id}/current`, { versionId: v.id, confirmReplaceValidated: confirm })))}>
-                    <History size={18} /></button>
-                )}
-                {!isCurrent && v.status !== "rejected" && (
-                  <button aria-label={`Rejeter la version ${v.version}`} title="Rejeter" className="rounded-lg p-2 text-red-300 hover:bg-panel" disabled={busy}
-                    onClick={() => void act(() => api.post(`/api/references/${r.id}/versions/${v.id}/reject`))}><X size={18} /></button>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-
-      <div className="mt-4 space-y-3">
-        <ErrorText error={error} />
-        <button className="btn-ghost w-full text-sm" disabled={busy}
-          onClick={() => {
-            const validated = r.current?.status === "validated";
-            if (!window.confirm(validated ? "Cette référence est VALIDÉE. L'archiver quand même ? (les fichiers restent dans l'Asset Vault)" : "Archiver cette référence ? Les fichiers restent dans l'Asset Vault.")) return;
-            void act(() => api.post(`/api/references/${r.id}/archive`, { confirm: validated }));
-          }}>
-          <Archive size={18} />Archiver la référence
-        </button>
-      </div>
-
-      {picking && (
-        <AssetPicker kind="image" title={`${title} — nouvelle version`} onClose={() => setPicking(false)}
-          onPick={async (assetId) => {
-            await withConfirm((confirm) => api.post(`/api/references/${r.id}/versions`, { assetId, confirmReplaceValidated: confirm }));
-            onChange();
-            onClose();
-          }} />
-      )}
-    </Sheet>
-  );
-}
-
 // ----------------------------------------------------------------- tenues & expressions
 
 function GroupTab({ kind, characterId, items, refs, onChange }: {
   kind: "outfit" | "expression"; characterId: string; items: Array<Outfit | Expression>; refs: Reference[]; onChange: () => void;
 }) {
   const [editing, setEditing] = useState<Outfit | Expression | "new" | null>(null);
-  const actions = useReferenceActions(characterId, onChange);
+  const actions = useCharacterReferenceActions(characterId, onChange);
   const path = kind === "outfit" ? "outfits" : "expressions";
   const Icon = kind === "outfit" ? Shirt : Smile;
   const noun = kind === "outfit" ? "tenue" : "expression";

@@ -13,6 +13,9 @@ import { CharactersPage } from "./pages/CharactersPage";
 import { ProjectPage } from "./pages/ProjectPage";
 import { ComingSoonPage } from "./pages/ComingSoonPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { EnvironmentPage } from "./pages/EnvironmentPage";
+import { EnvironmentsPage } from "./pages/EnvironmentsPage";
+import { EpisodePage } from "./pages/EpisodePage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
@@ -22,6 +25,7 @@ const PAGES: Record<string, React.ReactNode> = {
   "/": <DashboardPage />,
   "/projects": <ProjectsPage />,
   "/characters": <CharactersPage />,
+  "/environments": <EnvironmentsPage />,
   "/assets": <AssetsPage />,
   "/settings": <SettingsPage />,
 };
@@ -39,6 +43,8 @@ function App() {
         ))}
         <Route path="/characters/:id" element={<CharacterPage />} />
         <Route path="/projects/:id" element={<ProjectPage />} />
+        <Route path="/environments/:id" element={<EnvironmentPage />} />
+        <Route path="/episodes/:id" element={<EpisodePage />} />
         <Route path="*" element={<DashboardPage />} />
       </Route>
     </Routes>

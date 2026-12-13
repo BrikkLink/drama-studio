@@ -41,7 +41,7 @@ Toutes les routes sont sous `/api`. JSON sauf import (multipart). Erreurs : `{ "
 | POST · PATCH 🔒 | `/characters/:id/expressions[/:itemId]` | Expressions ; `/archive` pour archiver |
 | POST · PATCH 🔒 | `/characters/:id/voices[/:itemId]` | Voix (`sampleAssetId` = audio de l'Asset Vault) ; `/archive` |
 | POST 🔒 | `/characters/:id/references` | `{kind, assetId, assetVersion?, outfitId?, expressionId?, label?, isPriority?}` → crée l'emplacement + v1 |
-| PATCH 🔒 | `/references/:id` | `{label?, isPriority?}` |
+| PATCH 🔒 | `/references/:id` | `{label?, isPriority?}` — routes `/references/*` : module commun `lib/references.ts` |
 | POST 🔒 | `/references/:id/versions` | Nouvelle version — **409 `validated_reference`** si la version actuelle est validée, sauf `confirmReplaceValidated: true` |
 | POST 🔒 | `/references/:id/current` `{versionId}` | Choisir la version utilisée (même règle de confirmation ; une version rejetée est refusée) |
 | POST 🔒 | `/references/:id/versions/:versionId/validate` · `/reject` | Statut (rejet de la version utilisée refusé) |
@@ -57,3 +57,35 @@ Toutes les routes sont sous `/api`. JSON sauf import (multipart). Erreurs : `{ "
 | POST 🔒 | `/episodes/:id/archive` | Archiver |
 | POST 🔒 | `/episodes/:id/characters` `{characterId, role?}` | 400 `not_in_project` si le personnage n'est pas relié au projet |
 | POST 🔒 | `/episodes/:id/characters/:characterId/remove` | Retirer de l'épisode |
+
+## World Builder
+
+| Méthode | Route | Description |
+|---|---|---|
+| GET 🔒 | `/environments?q=&category=&projectId=` | Liste (couverture, nb de variantes et de scènes) |
+| POST 🔒 | `/environments` | Créer (révision 1) |
+| GET 🔒 | `/environments/:id` | Fiche : variantes, angles, objets, références + versions, projets, épisodes, scènes |
+| PATCH 🔒 | `/environments/:id` | Modifier → nouvelle révision |
+| GET 🔒 | `/environments/:id/revisions` | Historique |
+| POST 🔒 | `/environments/:id/archive` · `/restore` | |
+| POST 🔒 | `/environments/:id/projects` · `/projects/:projectId/remove` | Lien projet (retrait refusé 409 si utilisé dans un épisode) |
+| POST · PATCH 🔒 | `/environments/:id/variants[/:itemId]` · `/archive` | Variantes (archivage refusé 409 si utilisée par une scène) |
+| POST · PATCH 🔒 | `/environments/:id/angles[/:itemId]` · `/archive` | Angles (idem) |
+| POST · PATCH 🔒 | `/environments/:id/props[/:itemId]` · `/archive` | Mobilier et objets |
+| POST 🔒 | `/environments/:id/references` | `{kind, assetId, variantId?, angleId?, propId?, label?, isPriority?}` |
+| * 🔒 | `/environment-references/:id/…` | Mêmes routes que `/references/:id/…` (module commun) |
+
+## Structure narrative
+
+| Méthode | Route | Description |
+|---|---|---|
+| GET 🔒 | `/episodes/:id` | Épisode : distribution, décors, séquences → scènes (décor, variante, angle, personnages, références) |
+| POST 🔒 | `/episodes/:id/environments` `{environmentId, defaultVariantId?}` | 400 `not_in_project` si le décor n'est pas relié au projet |
+| POST 🔒 | `/episodes/:id/environments/:environmentId/remove` | 409 si une scène l'utilise |
+| POST 🔒 | `/episodes/:id/sequences` · `/sequences/order {ids}` | Créer / réordonner (liste complète exigée) |
+| PATCH · POST 🔒 | `/sequences/:id` · `/sequences/:id/archive` | |
+| POST 🔒 | `/sequences/:id/scenes` · `/sequences/:id/scenes/order {ids}` | Créer (le décor est rattaché à l'épisode automatiquement) / réordonner |
+| PATCH 🔒 | `/scenes/:id` | Titre, description, décor, variante, angle, `sequenceId` (même épisode uniquement) |
+| POST 🔒 | `/scenes/:id/archive` | |
+| POST 🔒 | `/scenes/:id/characters` · `/characters/:characterId/remove` | Le personnage doit être relié au projet ; il rejoint la distribution de l'épisode |
+| POST 🔒 | `/scenes/:id/references` · `/references/:linkId/remove` | Référence d'un personnage **de la scène** ou du **décor de la scène** |

@@ -18,7 +18,7 @@ export const SECTIONS: Section[] = [
   { path: "/", label: "Dashboard", icon: LayoutDashboard, phase: null, primary: true },
   { path: "/projects", label: "Projets", icon: FolderKanban, phase: null },
   { path: "/characters", label: "Personnages", icon: Users, phase: null, primary: true },
-  { path: "/environments", label: "Décors", icon: Map, phase: 2 },
+  { path: "/environments", label: "Décors", icon: Map, phase: null },
   { path: "/assets", label: "Asset Vault", icon: Image, phase: null, primary: true },
   { path: "/prompts", label: "Prompt Factory", icon: Sparkles, phase: 3 },
   { path: "/storyboard", label: "Storyboard", icon: Clapperboard, phase: 3 },

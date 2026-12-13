@@ -1,64 +1,57 @@
 # PROJECT_STATUS
 
 **Mis à jour :** 13/12/2026
-**Phase actuelle :** 2a — Character Vault ✅ terminée
-**Prochaine étape :** mise en ligne sur Oracle Cloud (attend la création de la VM par Kuros), puis phase 2b (fin de l'Asset Vault : tags, collections, favoris, versions multiples)
+**Phase actuelle :** 2c — World Builder + structure séquences/scènes ✅ terminée
+**Prochaine étape :** mise en ligne Oracle (attend la VM, l'accès au dépôt et la destination de sauvegarde distante), puis phase 2b (Asset Vault : tags, collections, favoris, versions) ou phase 3 (Prompt Factory)
+
+**Avancement estimé :** MVP ≈ 25 % · produit complet ≈ 12 % (la génération IA, la production et le montage ne sont pas commencés)
 
 ## Terminé (avec preuve)
 | Fonctionnalité | Preuve |
 |---|---|
-| Monorepo, TypeScript strict | `tsc --noEmit` OK sur les 4 paquets |
-| Compte : code d'installation, 1er compte, inscriptions fermées | `api.test.ts`, `mobile_flow.py` |
-| Session d'1 an prolongée, déconnexion serveur | `api.test.ts` |
-| Connexion par empreinte (passkeys) | `mobile_flow.py` (authentificateur WebAuthn virtuel) |
-| Sécurité : CSRF, limitation de débit, journaux masqués | `api.test.ts` |
-| Projets : créer, lister, archiver, page détaillée | `api.test.ts`, `characters.test.ts`, `character_vault.py` |
-| Asset Vault : import vérifié, doublons, aperçu, recherche, filtre, archivage | `api.test.ts`, `mobile_flow.py` |
-| **Character Vault** — créer, modifier (révisions), archiver, restaurer | `characters.test.ts` §1-2, `character_vault.py` |
-| Identité et personnalité | idem |
-| Portrait principal importé | §3-4, `character_vault.py` |
-| Références face / profil / dos / corps entier, poses, proportions | §3-4 |
-| Versions des références, validation, rejet, retour arrière, **409 sans confirmation** | bloc « Versions » |
-| Aucune duplication de fichier (référence = pointeur vers asset_versions) | test « ne duplique aucun fichier » |
-| Tenues (créer, modifier, archiver, images) | §5-6 |
-| Expressions (créer, modifier, archiver, images) | §5-6 |
-| Voix (principale unique, échantillon audio, consentement voix clonée) | §7 |
-| Règles de cohérence (prompt d'identité, invariants, variantes, références prioritaires) | §8 |
-| Personnage dans plusieurs projets | §9-10 |
-| Personnage réutilisé dans plusieurs épisodes (saisons/épisodes minimaux) | §9-10, `character_vault.py` |
-| Isolation entre comptes | tests « isole… » |
+| Compte, empreinte (passkeys), session d'1 an, code d'installation | `api.test.ts`, `mobile_flow.py` |
+| Asset Vault : import vérifié, doublons, aperçu, recherche, archivage | `api.test.ts`, `mobile_flow.py` |
+| Character Vault complet (identité, références versionnées, tenues, expressions, voix, cohérence, projets, épisodes) | `characters.test.ts` (35), `character_vault.py` |
+| **World Builder** : décors, révisions, variantes jour/nuit + météo, angles, objets (fixes), références versionnées, palette et règles, projets | `world.test.ts`, `world_builder.py` |
+| **Structure narrative** : séquences, scènes, ordre, décor + variante + angle, personnages, références épinglées | `world.test.ts`, `world_builder.py` |
+| Réutilisation d'un décor dans plusieurs scènes, épisodes et projets | `world.test.ts` « réutilise… » |
+| Protection des références validées (personnages ET décors, logique commune) | `characters.test.ts`, `world.test.ts` |
+| Garanties PostgreSQL (clés composées, CHECK) prouvées par écriture SQL directe refusée | `world.test.ts` (6 cas) |
+| Isolation entre comptes sur **toutes** les routes protégées (+ couverture automatique) | `isolation.test.ts` |
+| PostgreSQL : pas de connexion par défaut, comptes dédiés, appliqué par `install.sh` | vérification manuelle des 4 accès croisés refusés |
+| Sauvegarde base + médias, copie distante, restauration isolée vérifiée | `docs/RECOVERY.md` (procédure + résultats) |
 
 ## Migrations
 | Fichier | Contenu |
 |---|---|
-| `0000_init` | users, sessions, user_settings, projects, assets, asset_versions, activity_logs |
-| `0001_passkeys` | passkeys, auth_challenges |
-| `0002_character_vault` | characters, character_revisions, character_projects, character_outfits, character_expressions, character_references, character_reference_versions, character_voices, seasons, episodes, episode_characters |
+| `0000_init` | comptes, sessions, projets, médias, journal |
+| `0001_passkeys` | passkeys, défis WebAuthn |
+| `0002_character_vault` | 11 tables (personnages, références, tenues, expressions, voix, saisons, épisodes, distribution) |
+| `0003_world_builder_scenes` | 13 tables (décors, variantes, angles, objets, références de décor, liens projets/épisodes, séquences, scènes, personnages et références de scène) + clés composées ajoutées au Character Vault |
 
-Appliquées et vérifiées sur la base de test (`drama_studio_test`). La base de production simulée de l'environnement de développement est en 0001 ; la mise à jour automatique appliquera 0002 au déploiement.
+Vérifiées : base vide → 0003, et **mise à niveau d'une vraie sauvegarde en 0002 avec données** → 0003 (données conservées, intégrité OK).
 
 ## Tests (dernier passage : 13/12/2026)
-- Backend : **60 / 60** (`api.test.ts` 25, `characters.test.ts` 35)
-- Navigateur : `mobile_flow.py` ✅, `character_vault.py` ✅ (format téléphone + capture ordinateur)
-- Non testé : vrai téléphone, vrai certificat public, timers systemd, sauvegarde, retour arrière automatique, téléchargement Node.js, pare-feu Oracle
+- Backend : **96 / 96** — `api` 25 · `characters` 35 · `isolation` 9 (72 routes attaquées + 29 attaques par le corps) · `world` 27
+- Navigateur (format téléphone + capture ordinateur) : `mobile_flow.py` ✅ · `character_vault.py` ✅ · `world_builder.py` ✅
+- Sauvegarde / restauration : ✅ (voir RECOVERY.md)
+- **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle
 
 ## Restant
-- **Déploiement** : créer la VM Oracle, ouvrir 80/443, accès au dépôt (jeton ou dépôt public)
-- Phase 2b : Asset Vault (tags, collections, favoris, ajout de version, modification des métadonnées)
-- Phase 2c : World Builder
-- Phase 3 : Prompt Factory, Storyboard (séquences, scènes, plans), export JSON/PDF
-- Phases 4 à 8 : connecteurs IA (gratuits vérifiés en priorité), worker média, production, Final Cut, stabilisation
+- Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
+- Phase 2b : Asset Vault (tags, collections, favoris, nouvelles versions, métadonnées)
+- Phase 3 : Prompt Factory, plans (shots), export JSON/PDF du storyboard
+- Phases 4 à 8 : connecteurs IA (gratuits vérifiés en priorité), coûts, worker média FFmpeg, production, Final Cut, stabilisation
 
-## Erreurs connues / limites
-- Le bundle JS du front fait ~500 Ko (avertissement Vite) : découpage par page à prévoir
-- Les épisodes n'ont pas encore de modification (titre/synopsis) : création, archivage et distribution seulement
-- Une image d'expression ou de tenue apparaît aussi dans la recherche de l'Asset Vault (normal : c'est le même fichier)
+## Limites connues
+- Bundle JS ~520 Ko : découpage par page à faire
+- Épisodes : pas encore de modification du titre/synopsis
+- Le réordonnancement se fait par boutons ↑/↓ (pas de glisser-déposer)
 
-## Incident de l'environnement de développement (résolu)
-- Le test d'installation a changé le mot de passe du rôle `drama` partagé → création d'un rôle `drama_test` dédié à `drama_studio_test`.
-- Pendant cette réparation, `REASSIGN OWNED` a transféré par erreur la propriété de la base `drama_studio` → rétablie immédiatement (`ALTER DATABASE … OWNER TO drama`), tables et schémas vérifiés intacts. Consigne ajoutée dans DEVELOPMENT.md.
+## Incidents de l'environnement de développement (résolus)
+- `REASSIGN OWNED` a transféré par erreur la base de dev → rétablie, vérifiée, consigne dans DEVELOPMENT.md
+- PostgreSQL s'arrête quand l'environnement de travail redémarre : relancé, récupération automatique sans perte
+- Le script de pile de test n'arrêtait pas l'ancienne API → corrigé (arrêt par port) ; les 3 tests navigateur ont été rejoués sur la version actuelle
 
 ## Écarts au cahier des charges
-- Drizzle ORM au lieu de Prisma (ARCHITECTURE.md)
-- Agent local Windows remplacé par un worker média cloud (pas de PC)
-- Interface mobile d'abord (navigation en bas), desktop conservé
+- Drizzle ORM au lieu de Prisma · worker média cloud au lieu de l'agent Windows · interface mobile d'abord

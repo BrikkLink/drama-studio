@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 — 13/12/2026 — Sécurité, sauvegardes, World Builder, scènes
+- Sécurité : test d'isolation sur toutes les routes (72) avec contrôle de couverture automatique ; PostgreSQL : plus de connexion par défaut, comptes dédiés
+- Sauvegardes complètes base + médias (restic chiffré, local + distant), restauration isolée vérifiée par SHA-256, `docs/RECOVERY.md`
+- Migration `0003_world_builder_scenes` : 13 tables, clés étrangères composées
+- World Builder : décors, variantes jour/nuit et météo, angles, mobilier et objets, références versionnées, cohérence (palette, invariants), projets/épisodes/scènes
+- Structure narrative : épisode → séquences → scènes (décor, variante, angle, personnages, références épinglées), réordonnancement
+- Logique des références mutualisée (serveur et interface), Character Vault migré dessus sans régression
+
 ## 0.3.0 — 13/12/2026 — Phase 2a : Character Vault
 - Migration `0002_character_vault` : 11 tables (personnages, révisions, liens projets, tenues, expressions, références + versions, voix, saisons, épisodes, distribution)
 - Références visuelles versionnées liées à l'Asset Vault (aucune copie de fichier), statut brouillon / validée / rejetée, protection 409 contre l'écrasement d'une version validée

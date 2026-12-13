@@ -32,3 +32,14 @@ Prisma télécharge ses moteurs natifs depuis `binaries.prisma.sh` au moment de 
 - Imports : type détecté sur le contenu réel (magic bytes), limites de taille par type, SVG servi avec `CSP: sandbox`, `nosniff` partout. Les médias ne sont jamais exécutés.
 - Stockage : fichiers adressés par SHA-256, jamais réécrits ; chemins validés par expression stricte (aucune sortie du dossier de stockage).
 - Aucune suppression définitive : archivage uniquement.
+
+## Références visuelles : un seul module
+`apps/backend/src/lib/references.ts` (serveur) et `apps/web/src/components/references.tsx` (interface) portent toute la logique des images versionnées : numérotation sous verrou, confirmation obligatoire avant de remplacer une version validée (409), retour arrière, rejet, archivage. Personnages et décors l'utilisent ; les futurs modules (plans, prompts) le réutiliseront en déclarant leurs tables.
+
+## Contrôles d'accès : double barrière
+1. Serveur : chaque route vérifie le propriétaire de chaque identifiant reçu (URL et corps).
+2. PostgreSQL : clés étrangères composées (élément du bon décor, personnage de la bonne distribution, version de la bonne référence).
+Le test `isolation.test.ts` attaque chaque route protégée avec un second compte et échoue si une nouvelle route n'est pas couverte.
+
+## Sauvegardes
+Voir `docs/RECOVERY.md` : base + médias, chiffrées (restic), dépôt local + distant, restauration vérifiée par SHA-256.

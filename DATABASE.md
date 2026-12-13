@@ -47,8 +47,38 @@ characters ─┬─ character_revisions            (instantané de la fiche à 
 
 Suppressions : `RESTRICT` partout sur le contenu (on archive). Seuls les liens (personnage↔projet, personnage↔épisode) peuvent être retirés, avec garde-fous.
 
+## World Builder + structure narrative (migration 0003)
+```
+environments ─┬─ environment_revisions
+              ├─ environment_projects ── projects
+              ├─ environment_variants ─────────┐   (id, environment_id) uniques
+              ├─ environment_camera_angles ────┤   → clés étrangères COMPOSÉES :
+              ├─ environment_props ────────────┤     impossible de rattacher l'élément d'un autre décor
+              └─ environment_references ───────┴─ environment_reference_versions ──► asset_versions
+episodes ─┬─ episode_environments (décor + variante par défaut)
+          ├─ episode_characters
+          └─ sequences ── scenes ─┬─ scene_characters    (doit faire partie de episode_characters)
+                                  └─ scene_references    (référence de personnage OU de décor)
+```
+| Table | Règles garanties par PostgreSQL |
+|---|---|
+| `environments` | catégorie (enum), palette JSONB, prompt d'identité, invariants, variantes autorisées, révision |
+| `environment_variants` | moment (aube…nuit), météo (dégagé…vent), une seule par défaut (index unique partiel) |
+| `environment_camera_angles` | type de plan, position, objectif |
+| `environment_props` | type, emplacement, `is_fixed` (continuité) |
+| `environment_references` | variante / angle / objet **du même décor** (FK composées) ; type ↔ rattachement cohérent (CHECK) ; version courante **de la même référence** (FK composée) |
+| `episode_environments` | variante par défaut **du même décor** |
+| `sequences` | position dans l'épisode |
+| `scenes` | séquence **du même épisode** ; décor **rattaché à l'épisode** ; variante et angle **du décor de la scène** ; pas de variante/angle sans décor (CHECK) |
+| `scene_characters` | personnage **de la distribution de l'épisode** (FK composée) |
+| `scene_references` | exactement une référence (personnage OU décor), pas de doublon |
+
+Ajouts au Character Vault dans la même migration : tenue / expression **du même personnage** et version courante **de la même référence** garanties par FK composées (les données existantes ont été vérifiées compatibles par une mise à niveau réelle d'une sauvegarde).
+
+Note : l'ordre des instructions de `0003` a été ajusté à la main (index uniques avant les clés composées) ; `drizzle-kit generate` confirme que le schéma reste synchronisé.
+
 ## Tables prévues (phases suivantes)
-sequences, scenes, shots, environments, environment_variants, asset_tags, collections, collection_items, shot_characters, shot_assets, prompts, prompt_versions, providers, provider_models, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
+shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompts, prompt_versions, providers, provider_models, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 
 ## Commandes
 ```bash

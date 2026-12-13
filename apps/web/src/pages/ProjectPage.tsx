@@ -82,7 +82,7 @@ export function ProjectPage() {
                 const candidates = data.characters.filter((c) => !castIds.has(c.id));
                 return (
                   <li key={e.id} className="space-y-2 rounded-xl border border-line p-3">
-                    <p className="font-medium">É{e.number} · {e.title}</p>
+                    <Link to={`/episodes/${e.id}`} className="block font-medium hover:text-brand-2">É{e.number} · {e.title} →</Link>
                     {e.synopsis && <p className="text-sm text-muted">{e.synopsis}</p>}
                     <ul className="flex flex-wrap gap-2">
                       {e.cast.map((c) => (

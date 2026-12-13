@@ -37,6 +37,22 @@ const ACTION_LABELS: Record<string, string> = {
   "episode.create": "Épisode créé",
   "episode.cast_add": "Personnage ajouté à un épisode",
   "episode.cast_remove": "Personnage retiré d'un épisode",
+  "environment.create": "Décor créé",
+  "environment.update": "Décor modifié",
+  "environment.archive": "Décor archivé",
+  "environment.reference_create": "Référence de décor ajoutée",
+  "environment.reference_version": "Nouvelle version de référence de décor",
+  "environment.reference_validate": "Référence de décor validée",
+  "environment.variant_create": "Variante ajoutée",
+  "environment.angle_create": "Angle ajouté",
+  "environment.prop_create": "Objet ajouté",
+  "environment.project_link": "Décor ajouté à un projet",
+  "sequence.create": "Séquence créée",
+  "scene.create": "Scène créée",
+  "scene.update": "Scène modifiée",
+  "scene.character_add": "Personnage ajouté à une scène",
+  "scene.reference_add": "Référence épinglée sur une scène",
+  "episode.environment_add": "Décor ajouté à un épisode",
 };
 
 function Stat({ label, value }: { label: string; value: string | number }) {
@@ -88,15 +104,17 @@ export function DashboardPage() {
         <Action to="/projects?new=1" label="Nouveau projet" icon={FolderPlus} />
         <Action to="/characters?new=1" label="Nouveau personnage" icon={UserPlus} />
         <Action to="/assets" label="Importer des médias" icon={Upload} />
-        <Action to="/storyboard" label="Nouvelle scène" icon={Clapperboard} phase={3} />
+        <Action to="/environments?new=1" label="Nouveau décor" icon={Clapperboard} />
       </section>
 
       {error && <p role="alert" className="card mb-4 text-red-300">Impossible de charger le tableau de bord.</p>}
 
-      <section className="mb-6 grid auto-rows-fr grid-cols-2 gap-3 lg:grid-cols-4">
+      <section className="mb-6 grid auto-rows-fr grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat label="Projets" value={isLoading ? "…" : (data?.projects ?? 0)} />
         <Stat label="Personnages" value={isLoading ? "…" : (data?.characters ?? 0)} />
+        <Stat label="Décors" value={isLoading ? "…" : (data?.environments ?? 0)} />
         <Stat label="Épisodes" value={isLoading ? "…" : (data?.episodes ?? 0)} />
+        <Stat label="Scènes" value={isLoading ? "…" : (data?.scenes ?? 0)} />
         <Stat label="Ressources" value={isLoading ? "…" : (data?.assets ?? 0)} />
         <Stat label="Stockage utilisé" value={isLoading ? "…" : formatBytes(data?.storageBytes ?? 0)} />
         <Pending label="Productions et générations" phase={6} />
