@@ -30,14 +30,17 @@ git -C "$REL.tmp" remote set-url origin "https://github.com/${REPO}.git"
 rm -rf "$REL" && mv "$REL.tmp" "$REL"
 chown -R drama:drama "$REL"
 
+# Transmet un éventuel proxy réseau à l'utilisateur de service (sans effet s'il n'y en a pas).
+AS_DRAMA=(sudo -u drama --preserve-env=HTTPS_PROXY,https_proxy,HTTP_PROXY,http_proxy,NO_PROXY,no_proxy,NODE_EXTRA_CA_CERTS,SSL_CERT_FILE)
+
 log "Installation des dépendances et build"
 cd "$REL"
-sudo -u drama env HOME="$REL" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 pnpm install --frozen-lockfile --prod=false >/dev/null
-sudo -u drama env HOME="$REL" pnpm build >/dev/null
+"${AS_DRAMA[@]}" env HOME="$REL" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 pnpm install --frozen-lockfile --prod=false >/dev/null
+"${AS_DRAMA[@]}" env HOME="$REL" pnpm build >/dev/null
 
 log "Migrations de la base"
 set -a; . "$CONF_DIR/api.env"; set +a
-sudo -u drama env DATABASE_URL="$DATABASE_URL" node packages/database/dist/migrate.js
+"${AS_DRAMA[@]}" env DATABASE_URL="$DATABASE_URL" node packages/database/dist/migrate.js
 
 PREV=$(readlink -f "$APP_DIR/current" 2>/dev/null || true)
 ln -sfn "$REL" "$APP_DIR/current.new" && mv -T "$APP_DIR/current.new" "$APP_DIR/current"
