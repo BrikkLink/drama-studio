@@ -5,25 +5,24 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
-  and, asc, assetVersions, characterExpressions, characterOutfits, characterProjects, characterReferenceVersions,
+  and, asc, assetVersions, characterExpressions, characterOutfits, characterProjects,
   characterReferences, characterRevisions, characterVoices, characters, desc, episodeCharacters, episodes,
-  eq, inArray, isNull, max, projects, seasons, sql, type Database,
+  eq, isNull, projects, seasons, sql, type Database,
 } from "@drama/database";
 import {
-  characterCreateSchema, characterUpdateSchema, expressionSchema, outfitSchema, referenceCreateSchema,
-  referenceCurrentSchema, referenceUpdateSchema, referenceVersionAddSchema, voiceSchema,
+  characterCreateSchema, characterUpdateSchema, expressionSchema, outfitSchema, referenceCreateSchema, voiceSchema,
 } from "@drama/shared";
 import type { AppContext } from "../app.js";
 import { currentUser, requireUser } from "../lib/auth.js";
 import { logActivity } from "../lib/activity.js";
 import { HttpError, badRequest, notFound } from "../lib/errors.js";
 import { ownedCharacter, ownedProject, resolveAssetVersion } from "../lib/ownership.js";
+import { CHARACTER_REFERENCES, addVersion, registerReferenceRoutes, withVersions } from "../lib/references.js";
 
 const uuid = z.string().uuid();
 const idParam = z.object({ id: uuid });
 const listQuery = z.object({ q: z.string().trim().max(100).optional(), projectId: uuid.optional() });
 
-type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 /** Champs d'identité/cohérence enregistrés dans chaque révision. */
 const SNAPSHOT_KEYS = [
@@ -34,8 +33,6 @@ function snapshot(c: Record<string, unknown>) {
   return Object.fromEntries(SNAPSHOT_KEYS.map((k) => [k, c[k] ?? null]));
 }
 
-const validatedConflict = () => new HttpError(409, "validated_reference",
-  "La version actuelle est validée. Confirme pour la remplacer (elle reste conservée dans l'historique).");
 
 export async function characterRoutes(app: FastifyInstance, { db }: AppContext) {
   app.addHook("preHandler", requireUser);
@@ -195,21 +192,9 @@ export async function characterRoutes(app: FastifyInstance, { db }: AppContext) 
   }
 
   // ---------------------------------------------------------------- références visuelles
-
-  async function ownedReference(userId: string, referenceId: string) {
-    const [r] = await db.select({ ref: characterReferences, ownerId: characters.ownerId })
-      .from(characterReferences).innerJoin(characters, eq(characters.id, characterReferences.characterId))
-      .where(eq(characterReferences.id, referenceId)).limit(1);
-    if (!r || r.ownerId !== userId || r.ref.archivedAt) throw notFound("Référence introuvable");
-    return r.ref;
-  }
-
-  async function currentStatus(tx: Tx | Database, versionId: string | null) {
-    if (!versionId) return null;
-    const [v] = await tx.select({ status: characterReferenceVersions.status }).from(characterReferenceVersions)
-      .where(eq(characterReferenceVersions.id, versionId)).limit(1);
-    return v?.status ?? null;
-  }
+  // Création ici (règles propres aux personnages : tenue / expression) ;
+  // versions, validation, retour arrière et archivage : module commun lib/references.ts.
+  registerReferenceRoutes(app, db, CHARACTER_REFERENCES);
 
   app.post("/api/characters/:id/references", async (req, reply) => {
     const user = currentUser(req);
@@ -235,91 +220,11 @@ export async function characterRoutes(app: FastifyInstance, { db }: AppContext) 
         characterId: id, kind: input.kind, label: input.label ?? null, isPriority: input.isPriority ?? false,
         outfitId: input.outfitId ?? null, expressionId: input.expressionId ?? null,
       }).returning();
-      const [v] = await tx.insert(characterReferenceVersions).values({ referenceId: ref!.id, version: 1, assetVersionId: av.id }).returning();
-      await tx.update(characterReferences).set({ currentVersionId: v!.id }).where(eq(characterReferences.id, ref!.id));
-      return { reference: { ...ref!, currentVersionId: v!.id }, version: v! };
+      const v = await addVersion(tx, CHARACTER_REFERENCES, ref!.id, av.id);
+      return { reference: { ...ref!, currentVersionId: v.id }, version: v };
     });
     await logActivity(db, req, "character.reference_create", { entityType: "character", entityId: id, meta: { kind: input.kind, assetId: input.assetId } });
     return reply.code(201).send(result);
-  });
-
-  app.patch("/api/references/:id", async (req) => {
-    const user = currentUser(req);
-    const { id } = idParam.parse(req.params);
-    const input = referenceUpdateSchema.parse(req.body);
-    await ownedReference(user.id, id);
-    const [r] = await db.update(characterReferences).set(input).where(eq(characterReferences.id, id)).returning();
-    return { reference: r };
-  });
-
-  /** Nouvelle version d'une référence. Si la version actuelle est validée : confirmation obligatoire. */
-  app.post("/api/references/:id/versions", async (req, reply) => {
-    const user = currentUser(req);
-    const { id } = idParam.parse(req.params);
-    const input = referenceVersionAddSchema.parse(req.body);
-    const ref = await ownedReference(user.id, id);
-    const av = await resolveAssetVersion(db, user.id, input.assetId, "image", input.assetVersion);
-
-    const v = await db.transaction(async (tx) => {
-      // Verrou de la ligne : deux ajouts simultanés ne peuvent pas obtenir le même numéro.
-      await tx.execute(sql`select 1 from character_references where id = ${id} for update`);
-      if ((await currentStatus(tx, ref.currentVersionId)) === "validated" && !input.confirmReplaceValidated) throw validatedConflict();
-      const [m] = await tx.select({ n: max(characterReferenceVersions.version) }).from(characterReferenceVersions).where(eq(characterReferenceVersions.referenceId, id));
-      const [nv] = await tx.insert(characterReferenceVersions).values({
-        referenceId: id, version: (m?.n ?? 0) + 1, assetVersionId: av.id, note: input.note ?? null,
-      }).returning();
-      await tx.update(characterReferences).set({ currentVersionId: nv!.id }).where(eq(characterReferences.id, id));
-      return nv!;
-    });
-    await logActivity(db, req, "character.reference_version", { entityType: "character", entityId: ref.characterId, meta: { referenceId: id, version: v.version, replacedValidated: Boolean(input.confirmReplaceValidated) } });
-    return reply.code(201).send({ version: v });
-  });
-
-  /** Choisir la version utilisée (ex. revenir à une ancienne). Même règle de confirmation. */
-  app.post("/api/references/:id/current", async (req) => {
-    const user = currentUser(req);
-    const { id } = idParam.parse(req.params);
-    const input = referenceCurrentSchema.parse(req.body);
-    const ref = await ownedReference(user.id, id);
-    const [target] = await db.select().from(characterReferenceVersions)
-      .where(and(eq(characterReferenceVersions.id, input.versionId), eq(characterReferenceVersions.referenceId, id))).limit(1);
-    if (!target) throw notFound("Version introuvable");
-    if (target.status === "rejected") throw badRequest("rejected_version", "Une version rejetée ne peut pas être utilisée");
-    if (target.id === ref.currentVersionId) return { ok: true };
-    if ((await currentStatus(db, ref.currentVersionId)) === "validated" && !input.confirmReplaceValidated) throw validatedConflict();
-    await db.update(characterReferences).set({ currentVersionId: target.id }).where(eq(characterReferences.id, id));
-    await logActivity(db, req, "character.reference_current", { entityType: "character", entityId: ref.characterId, meta: { referenceId: id, version: target.version } });
-    return { ok: true };
-  });
-
-  for (const action of ["validate", "reject"] as const) {
-    app.post(`/api/references/:id/versions/:versionId/${action}`, async (req) => {
-      const user = currentUser(req);
-      const { id, versionId } = z.object({ id: uuid, versionId: uuid }).parse(req.params);
-      const ref = await ownedReference(user.id, id);
-      if (action === "reject" && ref.currentVersionId === versionId) {
-        throw badRequest("current_version", "C'est la version utilisée : choisis d'abord une autre version");
-      }
-      const [v] = await db.update(characterReferenceVersions)
-        .set(action === "validate" ? { status: "validated", validatedAt: new Date() } : { status: "rejected", validatedAt: null })
-        .where(and(eq(characterReferenceVersions.id, versionId), eq(characterReferenceVersions.referenceId, id))).returning();
-      if (!v) throw notFound("Version introuvable");
-      await logActivity(db, req, `character.reference_${action}`, { entityType: "character", entityId: ref.characterId, meta: { referenceId: id, version: v.version } });
-      return { version: v };
-    });
-  }
-
-  app.post("/api/references/:id/archive", async (req) => {
-    const user = currentUser(req);
-    const { id } = idParam.parse(req.params);
-    const ref = await ownedReference(user.id, id);
-    if ((await currentStatus(db, ref.currentVersionId)) === "validated") {
-      const { confirm } = z.object({ confirm: z.boolean().optional() }).parse(req.body ?? {});
-      if (!confirm) throw new HttpError(409, "validated_reference", "Cette référence est validée. Confirme pour l'archiver.");
-    }
-    await db.update(characterReferences).set({ archivedAt: new Date() }).where(eq(characterReferences.id, id));
-    await logActivity(db, req, "character.reference_archive", { entityType: "character", entityId: ref.characterId, meta: { referenceId: id } });
-    return { ok: true };
   });
 
   // ---------------------------------------------------------------- voix
@@ -408,27 +313,12 @@ async function loadCharacterDetail(db: Database, character: typeof characters.$i
       .orderBy(asc(projects.name), asc(seasons.number), asc(episodes.number)),
   ]);
 
-  const versions = refs.length
-    ? await db.select({
-        id: characterReferenceVersions.id, referenceId: characterReferenceVersions.referenceId,
-        version: characterReferenceVersions.version, status: characterReferenceVersions.status,
-        note: characterReferenceVersions.note, createdAt: characterReferenceVersions.createdAt,
-        validatedAt: characterReferenceVersions.validatedAt,
-        assetId: assetVersions.assetId, assetVersion: assetVersions.version,
-        width: assetVersions.width, height: assetVersions.height,
-      }).from(characterReferenceVersions)
-        .innerJoin(assetVersions, eq(assetVersions.id, characterReferenceVersions.assetVersionId))
-        .where(inArray(characterReferenceVersions.referenceId, refs.map((r) => r.id)))
-        .orderBy(desc(characterReferenceVersions.version))
-    : [];
+  const references = await withVersions(db, CHARACTER_REFERENCES, refs);
 
   return {
     character,
     projects: projectRows,
-    references: refs.map((r) => {
-      const vs = versions.filter((v) => v.referenceId === r.id);
-      return { ...r, current: vs.find((v) => v.id === r.currentVersionId) ?? null, versions: vs };
-    }),
+    references,
     outfits,
     expressions,
     voices: voices.map((v) => ({ ...v.voice, sample: v.sampleAssetId ? { assetId: v.sampleAssetId, version: v.sampleVersion } : null })),

@@ -60,6 +60,8 @@ export interface DashboardStats {
   assets: number;
   characters: number;
   episodes: number;
+  environments: number;
+  scenes: number;
   storageBytes: number;
   recentAssets: Array<{ id: string; name: string; kind: MediaKind; createdAt: string }>;
   recentActivity: Array<{ id: string; action: string; createdAt: string; meta: unknown }>;
@@ -157,3 +159,111 @@ export const voiceSchema = z.object({
 export const seasonCreateSchema = z.object({ number: z.number().int().min(1).max(999), title: optText(200) });
 export const episodeCreateSchema = z.object({ number: z.number().int().min(1).max(9999), title: z.string().trim().min(1).max(200), synopsis: optText(8000) });
 export const episodeCharacterSchema = z.object({ characterId: z.string().uuid(), role: optText(200) });
+
+// =============================================================================
+//  WORLD BUILDER
+// =============================================================================
+
+export const ENVIRONMENT_CATEGORIES = ["neighborhood", "street", "restaurant", "shop", "apartment", "house", "office", "vehicle", "interior", "exterior", "other"] as const;
+export const ENVIRONMENT_CATEGORY_LABELS: Record<(typeof ENVIRONMENT_CATEGORIES)[number], string> = {
+  neighborhood: "Quartier", street: "Rue", restaurant: "Restaurant", shop: "Commerce", apartment: "Appartement",
+  house: "Maison", office: "Bureau", vehicle: "Véhicule", interior: "Intérieur", exterior: "Extérieur", other: "Autre",
+};
+export const TIMES_OF_DAY = ["dawn", "day", "golden_hour", "dusk", "night", "any"] as const;
+export const TIME_OF_DAY_LABELS: Record<(typeof TIMES_OF_DAY)[number], string> = {
+  dawn: "Aube", day: "Jour", golden_hour: "Heure dorée", dusk: "Crépuscule", night: "Nuit", any: "Indifférent",
+};
+export const WEATHERS = ["clear", "cloudy", "rain", "storm", "snow", "fog", "wind", "any"] as const;
+export const WEATHER_LABELS: Record<(typeof WEATHERS)[number], string> = {
+  clear: "Dégagé", cloudy: "Nuageux", rain: "Pluie", storm: "Orage", snow: "Neige", fog: "Brouillard", wind: "Vent", any: "Indifférent",
+};
+export const SHOT_TYPES = ["wide", "medium", "close", "high_angle", "low_angle", "pov", "aerial", "other"] as const;
+export const SHOT_TYPE_LABELS: Record<(typeof SHOT_TYPES)[number], string> = {
+  wide: "Plan large", medium: "Plan moyen", close: "Plan serré", high_angle: "Plongée", low_angle: "Contre-plongée",
+  pov: "Vue subjective", aerial: "Vue aérienne", other: "Autre",
+};
+export const PROP_CATEGORIES = ["furniture", "object", "decor", "vehicle", "signage", "other"] as const;
+export const PROP_CATEGORY_LABELS: Record<(typeof PROP_CATEGORIES)[number], string> = {
+  furniture: "Mobilier", object: "Objet", decor: "Décoration", vehicle: "Véhicule", signage: "Enseigne", other: "Autre",
+};
+export const ENVIRONMENT_REFERENCE_KINDS = ["establishing", "detail", "variant", "angle", "prop", "lighting", "mood", "other"] as const;
+export type EnvironmentReferenceKind = (typeof ENVIRONMENT_REFERENCE_KINDS)[number];
+export const ENVIRONMENT_REFERENCE_KIND_LABELS: Record<EnvironmentReferenceKind, string> = {
+  establishing: "Plan d'ensemble", detail: "Détail", variant: "Variante", angle: "Angle", prop: "Objet",
+  lighting: "Éclairage", mood: "Ambiance", other: "Autre",
+};
+
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Couleur au format #RRGGBB");
+export const environmentFields = {
+  name: z.string().trim().min(1).max(120),
+  category: z.enum(ENVIRONMENT_CATEGORIES).optional(),
+  description: optText(4000),
+  location: optText(500),
+  palette: z.array(z.object({ hex: hexColor, label: z.string().trim().max(60).optional() })).max(12).optional(),
+  lighting: optText(2000),
+  mood: optText(2000),
+  identityPrompt: optText(8000),
+  neverChange: stringList.optional(),
+  allowedVariations: stringList.optional(),
+};
+export const environmentCreateSchema = z.object(environmentFields);
+export const environmentUpdateSchema = z.object(environmentFields).partial().refine((o) => Object.keys(o).length > 0, "Aucune modification");
+
+export const variantSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  timeOfDay: z.enum(TIMES_OF_DAY).optional(),
+  weather: z.enum(WEATHERS).optional(),
+  season: optText(60),
+  lighting: optText(2000),
+  mood: optText(2000),
+  promptAddition: optText(4000),
+  isDefault: z.boolean().optional(),
+});
+export const angleSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  shotType: z.enum(SHOT_TYPES).optional(),
+  description: optText(2000),
+  cameraPosition: optText(500),
+  lens: optText(120),
+});
+export const propSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  category: z.enum(PROP_CATEGORIES).optional(),
+  description: optText(2000),
+  placement: optText(500),
+  isFixed: z.boolean().optional(),
+});
+export const environmentReferenceCreateSchema = z.object({
+  kind: z.enum(ENVIRONMENT_REFERENCE_KINDS),
+  label: optText(120),
+  variantId: z.string().uuid().optional(),
+  angleId: z.string().uuid().optional(),
+  propId: z.string().uuid().optional(),
+  isPriority: z.boolean().optional(),
+  assetId: z.string().uuid(),
+  assetVersion: z.number().int().positive().optional(),
+});
+
+// =============================================================================
+//  STRUCTURE NARRATIVE : séquences et scènes
+// =============================================================================
+
+export const sequenceSchema = z.object({ title: z.string().trim().min(1).max(200), description: optText(8000) });
+export const sceneFields = {
+  title: z.string().trim().min(1).max(200),
+  description: optText(8000),
+  environmentId: z.string().uuid().nullable().optional(),
+  environmentVariantId: z.string().uuid().nullable().optional(),
+  cameraAngleId: z.string().uuid().nullable().optional(),
+};
+export const sceneCreateSchema = z.object(sceneFields);
+export const sceneUpdateSchema = z.object({ ...sceneFields, sequenceId: z.string().uuid().optional() }).partial()
+  .refine((o) => Object.keys(o).length > 0, "Aucune modification");
+export const orderSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) });
+export const sceneCharacterSchema = z.object({ characterId: z.string().uuid(), note: optText(500) });
+export const sceneReferenceSchema = z.object({
+  characterReferenceId: z.string().uuid().optional(),
+  environmentReferenceId: z.string().uuid().optional(),
+  note: optText(500),
+}).refine((o) => Boolean(o.characterReferenceId) !== Boolean(o.environmentReferenceId), "Indique une référence de personnage OU de décor");
+export const episodeEnvironmentSchema = z.object({ environmentId: z.string().uuid(), defaultVariantId: z.string().uuid().nullable().optional() });

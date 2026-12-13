@@ -20,7 +20,7 @@ const SELF_SCOPED = new Set([
   "GET /api/auth/me", "POST /api/auth/passkeys/login/options", "POST /api/auth/passkeys/login/verify",
   "GET /api/auth/passkeys", "POST /api/auth/passkeys/register/options", "POST /api/auth/passkeys/register/verify",
   "GET /api/dashboard", "GET /api/projects", "POST /api/projects", "GET /api/assets", "POST /api/assets",
-  "GET /api/characters", "POST /api/characters",
+  "GET /api/characters", "POST /api/characters", "GET /api/environments", "POST /api/environments",
 ]);
 
 /** Une attaque par route protégée : clé = « MÉTHODE motif-de-route ». */
@@ -60,6 +60,46 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "POST /api/references/:id/versions/:versionId/validate": { url: `/api/references/${a.reference}/versions/${a.version1}/validate` },
     "POST /api/references/:id/versions/:versionId/reject": { url: `/api/references/${a.reference}/versions/${a.version1}/reject` },
     "POST /api/references/:id/archive": { url: `/api/references/${a.reference}/archive`, body: { confirm: true } },
+    // ---- World Builder
+    "GET /api/environments/:id": { url: `/api/environments/${a.env}` },
+    "PATCH /api/environments/:id": { url: `/api/environments/${a.env}`, body: { name: "Piraté" } },
+    "GET /api/environments/:id/revisions": { url: `/api/environments/${a.env}/revisions` },
+    "POST /api/environments/:id/archive": { url: `/api/environments/${a.env}/archive` },
+    "POST /api/environments/:id/restore": { url: `/api/environments/${a.env}/restore` },
+    "POST /api/environments/:id/projects": { url: `/api/environments/${a.env}/projects`, body: { projectId: b.project } },
+    "POST /api/environments/:id/projects/:projectId/remove": { url: `/api/environments/${a.env}/projects/${a.project}/remove` },
+    "POST /api/environments/:id/variants": { url: `/api/environments/${a.env}/variants`, body: { name: "x" } },
+    "PATCH /api/environments/:id/variants/:itemId": { url: `/api/environments/${a.env}/variants/${a.variant}`, body: { name: "x" } },
+    "POST /api/environments/:id/variants/:itemId/archive": { url: `/api/environments/${a.env}/variants/${a.variant}/archive` },
+    "POST /api/environments/:id/angles": { url: `/api/environments/${a.env}/angles`, body: { name: "x" } },
+    "PATCH /api/environments/:id/angles/:itemId": { url: `/api/environments/${a.env}/angles/${a.angle}`, body: { name: "x" } },
+    "POST /api/environments/:id/angles/:itemId/archive": { url: `/api/environments/${a.env}/angles/${a.angle}/archive` },
+    "POST /api/environments/:id/props": { url: `/api/environments/${a.env}/props`, body: { name: "x" } },
+    "PATCH /api/environments/:id/props/:itemId": { url: `/api/environments/${a.env}/props/${a.prop}`, body: { name: "x" } },
+    "POST /api/environments/:id/props/:itemId/archive": { url: `/api/environments/${a.env}/props/${a.prop}/archive` },
+    "POST /api/environments/:id/references": { url: `/api/environments/${a.env}/references`, body: { kind: "detail", assetId: b.image } },
+    "PATCH /api/environment-references/:id": { url: `/api/environment-references/${a.envRef}`, body: { isPriority: true } },
+    "POST /api/environment-references/:id/versions": { url: `/api/environment-references/${a.envRef}/versions`, body: { assetId: b.image, confirmReplaceValidated: true } },
+    "POST /api/environment-references/:id/current": { url: `/api/environment-references/${a.envRef}/current`, body: { versionId: a.envRefV1, confirmReplaceValidated: true } },
+    "POST /api/environment-references/:id/versions/:versionId/validate": { url: `/api/environment-references/${a.envRef}/versions/${a.envRefV1}/validate` },
+    "POST /api/environment-references/:id/versions/:versionId/reject": { url: `/api/environment-references/${a.envRef}/versions/${a.envRefV1}/reject` },
+    "POST /api/environment-references/:id/archive": { url: `/api/environment-references/${a.envRef}/archive`, body: { confirm: true } },
+    // ---- Structure narrative
+    "GET /api/episodes/:id": { url: `/api/episodes/${a.episode}` },
+    "POST /api/episodes/:id/environments": { url: `/api/episodes/${a.episode}/environments`, body: { environmentId: b.env } },
+    "POST /api/episodes/:id/environments/:environmentId/remove": { url: `/api/episodes/${a.episode}/environments/${a.env}/remove` },
+    "POST /api/episodes/:id/sequences": { url: `/api/episodes/${a.episode}/sequences`, body: { title: "x" } },
+    "POST /api/episodes/:id/sequences/order": { url: `/api/episodes/${a.episode}/sequences/order`, body: { ids: [a.sequence] } },
+    "PATCH /api/sequences/:id": { url: `/api/sequences/${a.sequence}`, body: { title: "x" } },
+    "POST /api/sequences/:id/archive": { url: `/api/sequences/${a.sequence}/archive` },
+    "POST /api/sequences/:id/scenes": { url: `/api/sequences/${a.sequence}/scenes`, body: { title: "x" } },
+    "POST /api/sequences/:id/scenes/order": { url: `/api/sequences/${a.sequence}/scenes/order`, body: { ids: [a.scene] } },
+    "PATCH /api/scenes/:id": { url: `/api/scenes/${a.scene}`, body: { title: "x" } },
+    "POST /api/scenes/:id/archive": { url: `/api/scenes/${a.scene}/archive` },
+    "POST /api/scenes/:id/characters": { url: `/api/scenes/${a.scene}/characters`, body: { characterId: b.character } },
+    "POST /api/scenes/:id/characters/:characterId/remove": { url: `/api/scenes/${a.scene}/characters/${a.character}/remove` },
+    "POST /api/scenes/:id/references": { url: `/api/scenes/${a.scene}/references`, body: { characterReferenceId: b.reference } },
+    "POST /api/scenes/:id/references/:linkId/remove": { url: `/api/scenes/${a.scene}/references/${a.sceneRefLink}/remove` },
   };
 }
 
@@ -77,6 +117,23 @@ function bodyAttacks(): Array<{ name: string; method: string; url: string; body:
     { name: "modifier la tenue de A via son propre personnage", method: "PATCH", url: `/api/characters/${b.character}/outfits/${a.outfit}`, body: { name: "x" } },
     { name: "modifier la voix de A via son propre personnage", method: "PATCH", url: `/api/characters/${b.character}/voices/${a.voice}`, body: { name: "x" } },
     { name: "mettre le personnage de A dans son épisode", method: "POST", url: `/api/episodes/${b.episode}/characters`, body: { characterId: a.character } },
+    { name: "relier son décor au projet de A", method: "POST", url: `/api/environments/${b.env}/projects`, body: { projectId: a.project } },
+    { name: "rattacher une image à la variante de A", method: "POST", url: `/api/environments/${b.env}/references`, body: { kind: "variant", variantId: a.variant, assetId: b.image } },
+    { name: "rattacher une image à l'angle de A", method: "POST", url: `/api/environments/${b.env}/references`, body: { kind: "angle", angleId: a.angle, assetId: b.image } },
+    { name: "rattacher une image à l'objet de A", method: "POST", url: `/api/environments/${b.env}/references`, body: { kind: "prop", propId: a.prop, assetId: b.image } },
+    { name: "référence de décor avec l'image de A", method: "POST", url: `/api/environments/${b.env}/references`, body: { kind: "detail", assetId: a.image } },
+    { name: "version de décor avec l'image de A", method: "POST", url: `/api/environment-references/${b.envRef}/versions`, body: { assetId: a.image } },
+    { name: "pointer sa référence de décor vers une version de A", method: "POST", url: `/api/environment-references/${b.envRef}/current`, body: { versionId: a.envRefV1, confirmReplaceValidated: true } },
+    { name: "modifier la variante de A via son propre décor", method: "PATCH", url: `/api/environments/${b.env}/variants/${a.variant}`, body: { name: "x" } },
+    { name: "mettre le décor de A dans son épisode", method: "POST", url: `/api/episodes/${b.episode}/environments`, body: { environmentId: a.env } },
+    { name: "scène avec le décor de A", method: "POST", url: `/api/sequences/${b.sequence}/scenes`, body: { title: "x", environmentId: a.env } },
+    { name: "scène avec la variante de A", method: "POST", url: `/api/sequences/${b.sequence}/scenes`, body: { title: "x", environmentId: b.env, environmentVariantId: a.variant } },
+    { name: "scène avec l'angle de A", method: "PATCH", url: `/api/scenes/${b.scene}`, body: { cameraAngleId: a.angle } },
+    { name: "déplacer sa scène dans une séquence de A", method: "PATCH", url: `/api/scenes/${b.scene}`, body: { sequenceId: a.sequence } },
+    { name: "mettre le personnage de A dans sa scène", method: "POST", url: `/api/scenes/${b.scene}/characters`, body: { characterId: a.character } },
+    { name: "épingler une référence de personnage de A", method: "POST", url: `/api/scenes/${b.scene}/references`, body: { characterReferenceId: a.reference } },
+    { name: "épingler une référence de décor de A", method: "POST", url: `/api/scenes/${b.scene}/references`, body: { environmentReferenceId: a.envRef } },
+    { name: "réordonner avec les séquences de A", method: "POST", url: `/api/episodes/${b.episode}/sequences/order`, body: { ids: [b.sequence, a.sequence] } },
   ];
 }
 
@@ -87,6 +144,9 @@ async function snapshotA() {
     character: await get(`/api/characters/${a.character}`),
     revisions: await get(`/api/characters/${a.character}/revisions`),
     project: await get(`/api/projects/${a.project}`),
+    environment: await get(`/api/environments/${a.env}`),
+    envRevisions: await get(`/api/environments/${a.env}/revisions`),
+    episode: await get(`/api/episodes/${a.episode}`),
     asset: await get(`/api/assets/${a.image}`),
     passkeys: await get("/api/auth/passkeys"),
   });
@@ -113,6 +173,21 @@ beforeAll(async () => {
     const ref = (await call(cookie, "POST", `/api/characters/${store.character}/references`, { kind: "portrait", assetId: store.image })).json();
     store.reference = ref.reference.id;
     store.version1 = ref.version.id;
+    // World Builder + scènes
+    store.env = (await call(cookie, "POST", "/api/environments", { name: `Décor ${who}` })).json().environment.id;
+    await call(cookie, "POST", `/api/environments/${store.env}/projects`, { projectId: store.project });
+    store.variant = (await call(cookie, "POST", `/api/environments/${store.env}/variants`, { name: "Nuit" })).json().item.id;
+    store.angle = (await call(cookie, "POST", `/api/environments/${store.env}/angles`, { name: "Large" })).json().item.id;
+    store.prop = (await call(cookie, "POST", `/api/environments/${store.env}/props`, { name: "Table" })).json().item.id;
+    const eref = (await call(cookie, "POST", `/api/environments/${store.env}/references`, { kind: "establishing", assetId: store.image })).json();
+    store.envRef = eref.reference.id;
+    store.envRefV1 = eref.version.id;
+    store.sequence = (await call(cookie, "POST", `/api/episodes/${store.episode}/sequences`, { title: "Séquence" })).json().sequence.id;
+    store.scene = (await call(cookie, "POST", `/api/sequences/${store.sequence}/scenes`, {
+      title: "Scène", environmentId: store.env, environmentVariantId: store.variant, cameraAngleId: store.angle,
+    })).json().scene.id;
+    await call(cookie, "POST", `/api/scenes/${store.scene}/characters`, { characterId: store.character });
+    store.sceneRefLink = (await call(cookie, "POST", `/api/scenes/${store.scene}/references`, { environmentReferenceId: store.envRef })).json().item.id;
   }
   // Passkey de A, insérée directement (la création réelle exige un authentificateur, testée en E2E).
   a.passkey = "cGFzc2tleS1kZS1h";
@@ -163,11 +238,12 @@ describe("le compte B ne peut rien faire sur les ressources du compte A", () => 
     expect(results).toEqual([]);
   });
 
-  it("chaque attaque par le corps de requête est refusée (404)", async () => {
+  it("chaque attaque par le corps de requête est refusée (404, ou 400 sans révéler l'existence)", async () => {
     const results: string[] = [];
     for (const atk of bodyAttacks()) {
       const res = await call(B, atk.method, atk.url, atk.body);
-      if (res.statusCode !== 404) results.push(`${atk.name} → ${res.statusCode}`);
+      if (![400, 404].includes(res.statusCode)) results.push(`${atk.name} → ${res.statusCode}`);
+      expect(res.body).not.toContain("Décor A");
     }
     expect(results).toEqual([]);
   });
@@ -188,7 +264,7 @@ describe("le compte B ne peut rien faire sur les ressources du compte A", () => 
 
   it("les listes et le tableau de bord de B ne contiennent rien de A", async () => {
     const lists = [
-      ["/api/projects", a.project], ["/api/assets", a.image], ["/api/characters", a.character],
+      ["/api/projects", a.project], ["/api/assets", a.image], ["/api/characters", a.character], ["/api/environments", a.env],
     ] as const;
     for (const [url, id] of lists) {
       const body = (await call(B, "GET", url)).body;
@@ -196,7 +272,7 @@ describe("le compte B ne peut rien faire sur les ressources du compte A", () => 
     }
     expect((await call(B, "GET", "/api/assets?kind=audio")).body).not.toContain(a.audio);
     const dash = (await call(B, "GET", "/api/dashboard")).json();
-    expect(dash).toMatchObject({ projects: 1, characters: 1, episodes: 1, assets: 2 });
+    expect(dash).toMatchObject({ projects: 1, characters: 1, episodes: 1, assets: 2, environments: 1, scenes: 1 });
     expect(JSON.stringify(dash.recentActivity)).not.toContain(a.character);
     expect((await call(B, "GET", "/api/auth/passkeys")).json().items).toEqual([]);
   });

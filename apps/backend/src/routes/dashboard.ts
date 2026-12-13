@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
-  activityLogs, and, assetVersions, assets, characters, count, desc, episodes, eq, isNull, projects, seasons, sql,
+  activityLogs, and, assetVersions, assets, characters, count, desc, environments, episodes, eq, isNull, projects, scenes, seasons, sql,
 } from "@drama/database";
 import type { DashboardStats } from "@drama/shared";
 import type { AppContext } from "../app.js";
@@ -12,7 +12,7 @@ export async function dashboardRoutes(app: FastifyInstance, { db }: AppContext) 
     const user = currentUser(req);
     const live = (t: typeof assets | typeof projects) => and(eq(t.ownerId, user.id), isNull(t.archivedAt));
 
-    const [[p], [a], [s], recent, activity, [c], [e]] = await Promise.all([
+    const [[p], [a], [s], recent, activity, [c], [e], [env], [sc]] = await Promise.all([
       db.select({ n: count() }).from(projects).where(live(projects)),
       db.select({ n: count() }).from(assets).where(live(assets)),
       db.select({ bytes: sql<string>`coalesce(sum(${assetVersions.sizeBytes}), 0)` })
@@ -25,6 +25,11 @@ export async function dashboardRoutes(app: FastifyInstance, { db }: AppContext) 
       db.select({ n: count() }).from(episodes)
         .innerJoin(seasons, eq(seasons.id, episodes.seasonId)).innerJoin(projects, eq(projects.id, seasons.projectId))
         .where(and(eq(projects.ownerId, user.id), isNull(projects.archivedAt), isNull(episodes.archivedAt))),
+      db.select({ n: count() }).from(environments).where(and(eq(environments.ownerId, user.id), isNull(environments.archivedAt))),
+      db.select({ n: count() }).from(scenes)
+        .innerJoin(episodes, eq(episodes.id, scenes.episodeId)).innerJoin(seasons, eq(seasons.id, episodes.seasonId))
+        .innerJoin(projects, eq(projects.id, seasons.projectId))
+        .where(and(eq(projects.ownerId, user.id), isNull(projects.archivedAt), isNull(episodes.archivedAt), isNull(scenes.archivedAt))),
     ]);
 
     return {
@@ -32,6 +37,8 @@ export async function dashboardRoutes(app: FastifyInstance, { db }: AppContext) 
       assets: a?.n ?? 0,
       characters: c?.n ?? 0,
       episodes: e?.n ?? 0,
+      environments: env?.n ?? 0,
+      scenes: sc?.n ?? 0,
       storageBytes: Number(s?.bytes ?? 0),
       recentAssets: recent.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
       recentActivity: activity.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),

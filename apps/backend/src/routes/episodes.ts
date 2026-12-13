@@ -5,7 +5,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
-  and, asc, characterProjects, characters, episodeCharacters, episodes, eq, inArray, isNull, projects, seasons,
+  and, asc, characterProjects, characters, episodeCharacters, episodes, eq, inArray, isNull, projects, sceneCharacters, seasons,
 } from "@drama/database";
 import { episodeCharacterSchema, episodeCreateSchema, seasonCreateSchema } from "@drama/shared";
 import type { AppContext } from "../app.js";
@@ -126,6 +126,9 @@ export async function episodeRoutes(app: FastifyInstance, { db }: AppContext) {
     const user = currentUser(req);
     const { id, characterId } = z.object({ id: uuid, characterId: uuid }).parse(req.params);
     await ownedEpisode(user.id, id);
+    const [inScene] = await db.select({ s: sceneCharacters.sceneId }).from(sceneCharacters)
+      .where(and(eq(sceneCharacters.episodeId, id), eq(sceneCharacters.characterId, characterId))).limit(1);
+    if (inScene) throw new HttpError(409, "in_use", "Ce personnage joue dans une scène de l'épisode. Retire-le d'abord de la scène.");
     const res = await db.delete(episodeCharacters)
       .where(and(eq(episodeCharacters.episodeId, id), eq(episodeCharacters.characterId, characterId))).returning();
     if (!res.length) throw notFound("Ce personnage n'est pas dans l'épisode");

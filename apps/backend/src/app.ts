@@ -11,7 +11,9 @@ import { HttpError } from "./lib/errors.js";
 import { LocalStorage } from "./lib/storage.js";
 import { assetRoutes } from "./routes/assets.js";
 import { characterRoutes } from "./routes/characters.js";
+import { environmentRoutes } from "./routes/environments.js";
 import { episodeRoutes } from "./routes/episodes.js";
+import { sceneRoutes } from "./routes/scenes.js";
 import { authRoutes } from "./routes/auth.js";
 import { passkeyRoutes } from "./routes/passkeys.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
@@ -103,6 +105,8 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   await app.register(async (s) => dashboardRoutes(s, ctx));
   await app.register(async (s) => characterRoutes(s, ctx));
   await app.register(async (s) => episodeRoutes(s, ctx));
+  await app.register(async (s) => environmentRoutes(s, ctx));
+  await app.register(async (s) => sceneRoutes(s, ctx));
 
   return app;
 }

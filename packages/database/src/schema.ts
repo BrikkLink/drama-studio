@@ -2,7 +2,7 @@
 // Les tables des phases suivantes arrivent par migrations successives.
 import { sql } from "drizzle-orm";
 import {
-  type AnyPgColumn, bigint, boolean, char, check, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid,
+  type AnyPgColumn, type PgTableExtraConfigValue, bigint, boolean, char, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -195,7 +195,7 @@ export const characterOutfits = pgTable("character_outfits", {
   archivedAt: ts("archived_at"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [index("character_outfits_char_idx").on(t.characterId)]);
+}, (t) => [index("character_outfits_char_idx").on(t.characterId), uniqueIndex("character_outfits_id_char_uq").on(t.id, t.characterId)]);
 
 export const characterExpressions = pgTable("character_expressions", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -205,7 +205,7 @@ export const characterExpressions = pgTable("character_expressions", {
   archivedAt: ts("archived_at"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [index("character_expressions_char_idx").on(t.characterId)]);
+}, (t) => [index("character_expressions_char_idx").on(t.characterId), uniqueIndex("character_expressions_id_char_uq").on(t.id, t.characterId)]);
 
 /**
  * Emplacement d'une image de référence (portrait, face, profil, tenue, expression…).
@@ -223,8 +223,11 @@ export const characterReferences = pgTable("character_references", {
   archivedAt: ts("archived_at"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [
+}, (t): PgTableExtraConfigValue[] => [
   index("character_references_char_idx").on(t.characterId),
+  foreignKey({ name: "character_references_outfit_same_char_fk", columns: [t.outfitId, t.characterId], foreignColumns: [characterOutfits.id, characterOutfits.characterId] }).onDelete("restrict"),
+  foreignKey({ name: "character_references_expression_same_char_fk", columns: [t.expressionId, t.characterId], foreignColumns: [characterExpressions.id, characterExpressions.characterId] }).onDelete("restrict"),
+  foreignKey({ name: "character_references_current_same_ref_fk", columns: [t.currentVersionId, t.id], foreignColumns: [characterReferenceVersions.id, characterReferenceVersions.referenceId] }).onDelete("restrict"),
   check("character_references_one_parent", sql`num_nonnulls(${t.outfitId}, ${t.expressionId}) <= 1`),
   check("character_references_outfit_kind", sql`(${t.outfitId} is null) = (${t.kind} <> 'outfit')`),
   check("character_references_expression_kind", sql`(${t.expressionId} is null) = (${t.kind} <> 'expression')`),
@@ -240,8 +243,9 @@ export const characterReferenceVersions = pgTable("character_reference_versions"
   note: text("note"),
   validatedAt: ts("validated_at"),
   createdAt: createdAt(),
-}, (t) => [
+}, (t): PgTableExtraConfigValue[] => [
   uniqueIndex("character_reference_versions_uq").on(t.referenceId, t.version),
+  uniqueIndex("character_reference_versions_id_ref_uq").on(t.id, t.referenceId),
   index("character_reference_versions_asset_idx").on(t.assetVersionId),
 ]);
 
@@ -299,3 +303,223 @@ export const episodeCharacters = pgTable("episode_characters", {
   role: text("role"),
   createdAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.episodeId, t.characterId] }), index("episode_characters_char_idx").on(t.characterId)]);
+
+// =============================================================================
+//  PHASE 2c — WORLD BUILDER
+//  Les éléments d'un décor (variantes, angles, objets) portent une clé (id, environment_id)
+//  pour que PostgreSQL refuse tout rattachement au mauvais décor (clés étrangères composées).
+// =============================================================================
+
+export const environmentCategory = pgEnum("environment_category", [
+  "neighborhood", "street", "restaurant", "shop", "apartment", "house", "office", "vehicle", "interior", "exterior", "other",
+]);
+export const timeOfDay = pgEnum("time_of_day", ["dawn", "day", "golden_hour", "dusk", "night", "any"]);
+export const weather = pgEnum("weather", ["clear", "cloudy", "rain", "storm", "snow", "fog", "wind", "any"]);
+export const shotType = pgEnum("shot_type", ["wide", "medium", "close", "high_angle", "low_angle", "pov", "aerial", "other"]);
+export const propCategory = pgEnum("prop_category", ["furniture", "object", "decor", "vehicle", "signage", "other"]);
+export const environmentReferenceKind = pgEnum("environment_reference_kind", [
+  "establishing", "detail", "variant", "angle", "prop", "lighting", "mood", "other",
+]);
+
+export const environments = pgTable("environments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  name: text("name").notNull(),
+  category: environmentCategory("category").notNull().default("other"),
+  description: text("description"),
+  location: text("location"),
+  palette: jsonb("palette").$type<Array<{ hex: string; label?: string }>>().notNull().default([]),
+  lighting: text("lighting"),
+  mood: text("mood"),
+  identityPrompt: text("identity_prompt"),
+  neverChange: jsonb("never_change").$type<string[]>().notNull().default([]),
+  allowedVariations: jsonb("allowed_variations").$type<string[]>().notNull().default([]),
+  revision: integer("revision").notNull().default(1),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("environments_owner_idx").on(t.ownerId, t.archivedAt)]);
+
+export const environmentRevisions = pgTable("environment_revisions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  environmentId: uuid("environment_id").notNull().references(() => environments.id, { onDelete: "restrict" }),
+  revision: integer("revision").notNull(),
+  snapshot: jsonb("snapshot").notNull(),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("environment_revisions_uq").on(t.environmentId, t.revision)]);
+
+export const environmentVariants = pgTable("environment_variants", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  environmentId: uuid("environment_id").notNull().references(() => environments.id, { onDelete: "restrict" }),
+  name: text("name").notNull(),
+  timeOfDay: timeOfDay("time_of_day").notNull().default("any"),
+  weather: weather("weather").notNull().default("any"),
+  season: text("season"),
+  lighting: text("lighting"),
+  mood: text("mood"),
+  promptAddition: text("prompt_addition"),
+  isDefault: boolean("is_default").notNull().default(false),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  uniqueIndex("environment_variants_id_env_uq").on(t.id, t.environmentId),
+  uniqueIndex("environment_variants_one_default").on(t.environmentId).where(sql`${t.isDefault} and ${t.archivedAt} is null`),
+]);
+
+export const environmentCameraAngles = pgTable("environment_camera_angles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  environmentId: uuid("environment_id").notNull().references(() => environments.id, { onDelete: "restrict" }),
+  name: text("name").notNull(),
+  shotType: shotType("shot_type").notNull().default("other"),
+  description: text("description"),
+  cameraPosition: text("camera_position"),
+  lens: text("lens"),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [uniqueIndex("environment_angles_id_env_uq").on(t.id, t.environmentId)]);
+
+export const environmentProps = pgTable("environment_props", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  environmentId: uuid("environment_id").notNull().references(() => environments.id, { onDelete: "restrict" }),
+  name: text("name").notNull(),
+  category: propCategory("category").notNull().default("object"),
+  description: text("description"),
+  placement: text("placement"),
+  /** Doit rester visible et à sa place d'un plan à l'autre (continuité). */
+  isFixed: boolean("is_fixed").notNull().default(false),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [uniqueIndex("environment_props_id_env_uq").on(t.id, t.environmentId)]);
+
+export const environmentReferences = pgTable("environment_references", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  environmentId: uuid("environment_id").notNull().references(() => environments.id, { onDelete: "restrict" }),
+  kind: environmentReferenceKind("kind").notNull(),
+  label: text("label"),
+  variantId: uuid("variant_id"),
+  angleId: uuid("angle_id"),
+  propId: uuid("prop_id"),
+  isPriority: boolean("is_priority").notNull().default(false),
+  currentVersionId: uuid("current_version_id"),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  index("environment_references_env_idx").on(t.environmentId),
+  uniqueIndex("environment_references_id_env_uq").on(t.id, t.environmentId),
+  foreignKey({ name: "environment_references_variant_fk", columns: [t.variantId, t.environmentId], foreignColumns: [environmentVariants.id, environmentVariants.environmentId] }).onDelete("restrict"),
+  foreignKey({ name: "environment_references_angle_fk", columns: [t.angleId, t.environmentId], foreignColumns: [environmentCameraAngles.id, environmentCameraAngles.environmentId] }).onDelete("restrict"),
+  foreignKey({ name: "environment_references_prop_fk", columns: [t.propId, t.environmentId], foreignColumns: [environmentProps.id, environmentProps.environmentId] }).onDelete("restrict"),
+  foreignKey({ name: "environment_references_current_fk", columns: [t.currentVersionId, t.id], foreignColumns: [environmentReferenceVersions.id, environmentReferenceVersions.referenceId] }).onDelete("restrict"),
+  check("environment_references_variant_kind", sql`(${t.variantId} is null) = (${t.kind} <> 'variant')`),
+  check("environment_references_angle_kind", sql`(${t.angleId} is null) = (${t.kind} <> 'angle')`),
+  check("environment_references_prop_kind", sql`(${t.propId} is null) = (${t.kind} <> 'prop')`),
+]);
+
+export const environmentReferenceVersions = pgTable("environment_reference_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  referenceId: uuid("reference_id").notNull().references(() => environmentReferences.id, { onDelete: "restrict" }),
+  version: integer("version").notNull(),
+  assetVersionId: uuid("asset_version_id").notNull().references(() => assetVersions.id, { onDelete: "restrict" }),
+  status: referenceStatus("status").notNull().default("draft"),
+  note: text("note"),
+  validatedAt: ts("validated_at"),
+  createdAt: createdAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("environment_reference_versions_uq").on(t.referenceId, t.version),
+  uniqueIndex("environment_reference_versions_id_ref_uq").on(t.id, t.referenceId),
+  index("environment_reference_versions_asset_idx").on(t.assetVersionId),
+]);
+
+export const environmentProjects = pgTable("environment_projects", {
+  environmentId: uuid("environment_id").notNull().references(() => environments.id, { onDelete: "restrict" }),
+  projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "restrict" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.environmentId, t.projectId] }), index("environment_projects_project_idx").on(t.projectId)]);
+
+export const episodeEnvironments = pgTable("episode_environments", {
+  episodeId: uuid("episode_id").notNull().references(() => episodes.id, { onDelete: "restrict" }),
+  environmentId: uuid("environment_id").notNull().references(() => environments.id, { onDelete: "restrict" }),
+  defaultVariantId: uuid("default_variant_id"),
+  createdAt: createdAt(),
+}, (t) => [
+  primaryKey({ columns: [t.episodeId, t.environmentId] }),
+  foreignKey({ name: "episode_environments_variant_fk", columns: [t.defaultVariantId, t.environmentId], foreignColumns: [environmentVariants.id, environmentVariants.environmentId] }).onDelete("restrict"),
+]);
+
+// =============================================================================
+//  STRUCTURE NARRATIVE : épisode → séquence → scène (réutilisée par les modules suivants)
+// =============================================================================
+
+export const sequences = pgTable("sequences", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  episodeId: uuid("episode_id").notNull().references(() => episodes.id, { onDelete: "restrict" }),
+  position: integer("position").notNull(),
+  title: text("title").notNull(),
+  description: text("description"),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  index("sequences_episode_idx").on(t.episodeId, t.position),
+  uniqueIndex("sequences_id_episode_uq").on(t.id, t.episodeId),
+]);
+
+export const scenes = pgTable("scenes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sequenceId: uuid("sequence_id").notNull(),
+  /** Recopié depuis la séquence (garanti par clé composée) pour les contraintes ci-dessous. */
+  episodeId: uuid("episode_id").notNull(),
+  position: integer("position").notNull(),
+  title: text("title").notNull(),
+  description: text("description"),
+  environmentId: uuid("environment_id"),
+  environmentVariantId: uuid("environment_variant_id"),
+  cameraAngleId: uuid("camera_angle_id"),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  index("scenes_sequence_idx").on(t.sequenceId, t.position),
+  index("scenes_environment_idx").on(t.environmentId),
+  uniqueIndex("scenes_id_episode_uq").on(t.id, t.episodeId),
+  foreignKey({ name: "scenes_sequence_fk", columns: [t.sequenceId, t.episodeId], foreignColumns: [sequences.id, sequences.episodeId] }).onDelete("restrict").onUpdate("cascade"),
+  // Le décor d'une scène doit être rattaché à son épisode.
+  foreignKey({ name: "scenes_episode_environment_fk", columns: [t.episodeId, t.environmentId], foreignColumns: [episodeEnvironments.episodeId, episodeEnvironments.environmentId] }).onDelete("restrict"),
+  // La variante et l'angle doivent appartenir AU décor de la scène.
+  foreignKey({ name: "scenes_variant_fk", columns: [t.environmentVariantId, t.environmentId], foreignColumns: [environmentVariants.id, environmentVariants.environmentId] }).onDelete("restrict"),
+  foreignKey({ name: "scenes_angle_fk", columns: [t.cameraAngleId, t.environmentId], foreignColumns: [environmentCameraAngles.id, environmentCameraAngles.environmentId] }).onDelete("restrict"),
+  check("scenes_variant_needs_environment", sql`${t.environmentVariantId} is null or ${t.environmentId} is not null`),
+  check("scenes_angle_needs_environment", sql`${t.cameraAngleId} is null or ${t.environmentId} is not null`),
+]);
+
+/** Personnages d'une scène : ils doivent faire partie de la distribution de l'épisode (clé composée). */
+export const sceneCharacters = pgTable("scene_characters", {
+  sceneId: uuid("scene_id").notNull(),
+  episodeId: uuid("episode_id").notNull(),
+  characterId: uuid("character_id").notNull(),
+  note: text("note"),
+  createdAt: createdAt(),
+}, (t) => [
+  primaryKey({ columns: [t.sceneId, t.characterId] }),
+  foreignKey({ name: "scene_characters_scene_fk", columns: [t.sceneId, t.episodeId], foreignColumns: [scenes.id, scenes.episodeId] }).onDelete("restrict").onUpdate("cascade"),
+  foreignKey({ name: "scene_characters_cast_fk", columns: [t.episodeId, t.characterId], foreignColumns: [episodeCharacters.episodeId, episodeCharacters.characterId] }).onDelete("restrict"),
+]);
+
+/** Références visuelles épinglées sur une scène (d'un personnage OU du décor). */
+export const sceneReferences = pgTable("scene_references", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sceneId: uuid("scene_id").notNull().references(() => scenes.id, { onDelete: "restrict" }),
+  characterReferenceId: uuid("character_reference_id").references(() => characterReferences.id, { onDelete: "restrict" }),
+  environmentReferenceId: uuid("environment_reference_id").references(() => environmentReferences.id, { onDelete: "restrict" }),
+  note: text("note"),
+  createdAt: createdAt(),
+}, (t) => [
+  check("scene_references_exactly_one", sql`num_nonnulls(${t.characterReferenceId}, ${t.environmentReferenceId}) = 1`),
+  uniqueIndex("scene_references_char_uq").on(t.sceneId, t.characterReferenceId).where(sql`${t.characterReferenceId} is not null`),
+  uniqueIndex("scene_references_env_uq").on(t.sceneId, t.environmentReferenceId).where(sql`${t.environmentReferenceId} is not null`),
+]);

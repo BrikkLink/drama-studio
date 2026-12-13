@@ -1,5 +1,6 @@
 import {
-  and, assetVersions, assets, characters, desc, eq, isNull, projects, type Database,
+  and, assetVersions, assets, characters, desc, environments, episodes, eq, isNull, projects, scenes, seasons, sequences,
+  type Database,
 } from "@drama/database";
 import type { MediaKind } from "@drama/shared";
 import { HttpError, notFound } from "./errors.js";
@@ -35,4 +36,40 @@ export async function resolveAssetVersion(
   const [v] = await db.select().from(assetVersions).where(cond).orderBy(desc(assetVersions.version)).limit(1);
   if (!v) throw notFound("Version du média introuvable");
   return v;
+}
+
+export async function ownedEnvironment(db: Database, userId: string, id: string, opts: { allowArchived?: boolean } = {}) {
+  const [e] = await db.select().from(environments).where(and(eq(environments.id, id), eq(environments.ownerId, userId))).limit(1);
+  if (!e || (e.archivedAt && !opts.allowArchived)) throw notFound("Décor introuvable");
+  return e;
+}
+
+/** Épisode actif d'un projet actif appartenant au compte. */
+export async function ownedEpisode(db: Database, userId: string, episodeId: string) {
+  const [row] = await db.select({ episode: episodes, projectId: seasons.projectId, seasonNumber: seasons.number, projectName: projects.name })
+    .from(episodes).innerJoin(seasons, eq(seasons.id, episodes.seasonId)).innerJoin(projects, eq(projects.id, seasons.projectId))
+    .where(and(eq(episodes.id, episodeId), eq(projects.ownerId, userId), isNull(episodes.archivedAt), isNull(projects.archivedAt)))
+    .limit(1);
+  if (!row) throw notFound("Épisode introuvable");
+  return row;
+}
+
+export async function ownedSequence(db: Database, userId: string, sequenceId: string) {
+  const [row] = await db.select({ sequence: sequences, projectId: seasons.projectId })
+    .from(sequences).innerJoin(episodes, eq(episodes.id, sequences.episodeId))
+    .innerJoin(seasons, eq(seasons.id, episodes.seasonId)).innerJoin(projects, eq(projects.id, seasons.projectId))
+    .where(and(eq(sequences.id, sequenceId), eq(projects.ownerId, userId), isNull(sequences.archivedAt), isNull(episodes.archivedAt), isNull(projects.archivedAt)))
+    .limit(1);
+  if (!row) throw notFound("Séquence introuvable");
+  return row;
+}
+
+export async function ownedScene(db: Database, userId: string, sceneId: string) {
+  const [row] = await db.select({ scene: scenes, projectId: seasons.projectId })
+    .from(scenes).innerJoin(sequences, eq(sequences.id, scenes.sequenceId)).innerJoin(episodes, eq(episodes.id, scenes.episodeId))
+    .innerJoin(seasons, eq(seasons.id, episodes.seasonId)).innerJoin(projects, eq(projects.id, seasons.projectId))
+    .where(and(eq(scenes.id, sceneId), eq(projects.ownerId, userId), isNull(scenes.archivedAt), isNull(sequences.archivedAt), isNull(episodes.archivedAt), isNull(projects.archivedAt)))
+    .limit(1);
+  if (!row) throw notFound("Scène introuvable");
+  return row;
 }
