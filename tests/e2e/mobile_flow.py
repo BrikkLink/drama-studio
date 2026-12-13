@@ -30,7 +30,9 @@ def add_virtual_authenticator(page):
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
-    ctx = browser.new_context(viewport={"width": 412, "height": 915}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    # ignore_https_errors : uniquement pour le certificat interne de Caddy en test local (https://localhost).
+    # Ne pas s'en servir pour juger le certificat public de la production.
+    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 412, "height": 915}, device_scale_factor=2, is_mobile=True, has_touch=True)
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))

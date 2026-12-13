@@ -35,8 +35,8 @@ AS_DRAMA=(sudo -u drama --preserve-env=HTTPS_PROXY,https_proxy,HTTP_PROXY,http_p
 
 log "Installation des dépendances et build"
 cd "$REL"
-"${AS_DRAMA[@]}" env HOME="$REL" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 pnpm install --frozen-lockfile --prod=false >/dev/null
-"${AS_DRAMA[@]}" env HOME="$REL" pnpm build >/dev/null
+"${AS_DRAMA[@]}" env HOME="$REL" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 TURBO_TELEMETRY_DISABLED=1 pnpm install --frozen-lockfile --prod=false >/dev/null
+"${AS_DRAMA[@]}" env HOME="$REL" TURBO_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 pnpm build >/dev/null
 
 log "Migrations de la base"
 set -a; . "$CONF_DIR/api.env"; set +a
