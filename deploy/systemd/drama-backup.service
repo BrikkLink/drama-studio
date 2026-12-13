@@ -1,0 +1,6 @@
+[Unit]
+Description=DRAMA STUDIO AI — sauvegarde de la base
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/drama-backup

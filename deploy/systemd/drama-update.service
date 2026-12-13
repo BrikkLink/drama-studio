@@ -1,0 +1,8 @@
+[Unit]
+Description=DRAMA STUDIO AI — mise à jour automatique depuis GitHub
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/drama-update
+TimeoutStartSec=30min
