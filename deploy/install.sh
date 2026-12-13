@@ -124,12 +124,27 @@ ALLOW_REGISTRATION=false
 MAX_IMAGE_MB=50
 MAX_AUDIO_MB=300
 MAX_VIDEO_MB=2048
+CREDENTIALS_KEYRING_FILE=$CONF_DIR/credentials.keys
 ENV
 [ -n "$SETUP_CODE" ] && echo "SETUP_CODE=$SETUP_CODE" >> "$CONF_DIR/api.env"
 umask 022
 chown root:drama "$CONF_DIR/api.env" && chmod 640 "$CONF_DIR/api.env"
 chown root:drama "$CONF_DIR" && chmod 750 "$CONF_DIR"
 chmod 600 "$CONF_DIR/install.conf" "$CONF_DIR/db.secret"
+
+# ---------- Trousseau des clés maîtresses (chiffrement des clés API fournisseurs) ----------
+# Généré une seule fois, JAMAIS écrasé (une réinstallation ne doit pas rendre les clés API illisibles).
+# Volontairement hors de api.env (réécrit à chaque installation) et hors des sauvegardes :
+# une sauvegarde volée ne contient que du chiffré. À recopier en lieu sûr comme backup.secret.
+if [ ! -s "$CONF_DIR/credentials.keys" ]; then
+  umask 077
+  { echo "# Clés maîtresses DRAMA STUDIO AI — ne jamais partager, ne jamais versionner"
+    echo "v1=$(openssl rand -base64 32)"
+    echo "active=v1"; } > "$CONF_DIR/credentials.keys"
+  umask 022
+  log "Trousseau des clés maîtresses créé : $CONF_DIR/credentials.keys (à recopier en lieu sûr)"
+fi
+chown root:drama "$CONF_DIR/credentials.keys" && chmod 640 "$CONF_DIR/credentials.keys"
 
 # ---------- Sauvegardes ----------
 # Mot de passe de chiffrement des sauvegardes : généré une seule fois, JAMAIS écrasé.
@@ -172,6 +187,7 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 install -m 755 "$SRC/update.sh" /usr/local/sbin/drama-update
 install -m 755 "$SRC/backup.sh" /usr/local/sbin/drama-backup
 install -m 755 "$SRC/restore.sh" /usr/local/sbin/drama-restore
+install -m 755 "$SRC/credentials.sh" /usr/local/sbin/drama-credentials
 sed "s/__DOMAIN__/$DOMAIN/g" "$SRC/Caddyfile" > /etc/caddy/Caddyfile
 if [ -d /run/systemd/system ]; then
   install -m 644 "$SRC"/systemd/*.service "$SRC"/systemd/*.timer /etc/systemd/system/

@@ -19,9 +19,10 @@ Non sauvegardé volontairement : les secrets de `/etc/drama-studio` (mots de pas
 - Chaque dimanche : vérification des dépôts avec relecture de 10 % des données.
 - Résumé du dernier passage : `/var/lib/drama-studio/backups/last-local.json` et `last-distant.json`.
 
-## ⚠️ Deux actions obligatoires du propriétaire
+## ⚠️ Trois actions obligatoires du propriétaire
 1. **Recopier le mot de passe de sauvegarde** (`/etc/drama-studio/backup.secret`) dans un gestionnaire de mots de passe. Sans lui, aucune sauvegarde n'est lisible — y compris la copie distante.
-2. **Configurer la copie distante** (`REMOTE_REPO`). Tant qu'elle est vide, chaque sauvegarde l'écrit en avertissement : si la machine Oracle disparaît, seule la copie distante permet de tout récupérer.
+2. **Recopier le trousseau des clés maîtresses** (`/etc/drama-studio/credentials.keys`) au même endroit, **à chaque nouvelle version de clé**. Il n'est volontairement pas dans les sauvegardes (une sauvegarde volée ne contient que du chiffré).
+3. **Configurer la copie distante** (`REMOTE_REPO`). Tant qu'elle est vide, chaque sauvegarde l'écrit en avertissement : si la machine Oracle disparaît, seule la copie distante permet de tout récupérer.
 
 ## Restaurer (toujours d'abord dans un environnement isolé)
 ```bash
@@ -59,3 +60,16 @@ Environnement isolé (base `drama_restore_check`, dossier temporaire), à partir
 | Restauration vers la production sans `--production` / vers une base existante | ✅ refusée |
 
 **Reste à prouver sur la vraie machine :** le déclenchement par le minuteur systemd (absent de l'environnement de développement — la même commande a été lancée à la main) et l'envoi vers la vraie destination distante choisie.
+
+## Clés API des fournisseurs (trousseau des clés maîtresses)
+Les clés API sont chiffrées en base ; la clé maîtresse est dans `/etc/drama-studio/credentials.keys`. Une sauvegarde de la base **sans** le trousseau ne permet pas de lire les clés API — c'est voulu.
+
+| Situation | Procédure | Conséquence |
+|---|---|---|
+| Restauration complète sur une nouvelle machine | Restaurer la base et les médias (ci-dessus), recopier `credentials.keys` depuis le gestionnaire de mots de passe (root:drama, 640), redémarrer l'API, puis `sudo drama-credentials verify` | Toutes les clés API redeviennent utilisables |
+| Changement de clé maîtresse (rotation, préventif ou après une fuite) | `sudo drama-credentials new-key` → `systemctl restart drama-api` → `sudo drama-credentials rotate` → `verify` → recopier le nouveau fichier en lieu sûr → (plus tard) `retire v<ancienne>` | Aucune interruption : l'ancienne version déchiffre jusqu'à la fin de la rotation |
+| Fichier écrasé par une autre clé portant le même nom | L'API refuse ces clés (« empreinte différente », jamais une valeur fausse). Remettre le bon fichier depuis le gestionnaire, redémarrer, `verify` | Aucune perte si la copie existe |
+| **Clé maîtresse perdue** (aucune copie) | `sudo drama-credentials mark-lost v<N> --confirm` → les clés API chiffrées avec elle sont révoquées (effacées), les comptes passent « non configuré » avec le motif « clé perdue ». Les ressaisir dans l'app ; par précaution, les révoquer aussi chez chaque fournisseur. Puis `new-key` si la version active était perdue | **Seules** les clés API sont à ressaisir. Projets, personnages, décors, médias : intacts |
+
+`drama-credentials` n'affiche jamais une clé, ne lance aucune génération et n'appelle aucun fournisseur.
+Procédures testées le 13/12/2026 (`apps/backend/test/providers.test.ts`) : ajout de v2 sans perte de lisibilité de v1, rotation de 3 clés vérifiées valeur par valeur, redémarrage de l'API sur le nouveau trousseau, mauvaise clé détectée par empreinte, clé perdue → seules les clés API révoquées. Écriture réelle du fichier (droits 640 conservés) vérifiée à la main.

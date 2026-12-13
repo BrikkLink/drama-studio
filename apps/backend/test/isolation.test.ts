@@ -21,6 +21,8 @@ const SELF_SCOPED = new Set([
   "GET /api/auth/passkeys", "POST /api/auth/passkeys/register/options", "POST /api/auth/passkeys/register/verify",
   "GET /api/dashboard", "GET /api/projects", "POST /api/projects", "GET /api/assets", "POST /api/assets",
   "GET /api/characters", "POST /api/characters", "GET /api/environments", "POST /api/environments",
+  // Provider Hub : la liste et la création sont limitées au compte connecté (aucun identifiant de ressource).
+  "GET /api/providers", "GET /api/providers/models", "POST /api/provider-accounts",
 ]);
 
 /** Une attaque par route protégée : clé = « MÉTHODE motif-de-route ». */
@@ -100,6 +102,11 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "POST /api/scenes/:id/characters/:characterId/remove": { url: `/api/scenes/${a.scene}/characters/${a.character}/remove` },
     "POST /api/scenes/:id/references": { url: `/api/scenes/${a.scene}/references`, body: { characterReferenceId: b.reference } },
     "POST /api/scenes/:id/references/:linkId/remove": { url: `/api/scenes/${a.scene}/references/${a.sceneRefLink}/remove` },
+    // ---- Provider Hub (phase 4.1)
+    "GET /api/provider-accounts/:id": { url: `/api/provider-accounts/${a.providerAccount}` },
+    "POST /api/provider-accounts/:id/credentials": { url: `/api/provider-accounts/${a.providerAccount}/credentials`, body: { apiKey: "fake_ok_pirate-de-b-123456" } },
+    "POST /api/provider-accounts/:id/check": { url: `/api/provider-accounts/${a.providerAccount}/check` },
+    "POST /api/provider-accounts/:id/revoke": { url: `/api/provider-accounts/${a.providerAccount}/revoke`, body: { confirm: true } },
   };
 }
 
@@ -149,6 +156,7 @@ async function snapshotA() {
     episode: await get(`/api/episodes/${a.episode}`),
     asset: await get(`/api/assets/${a.image}`),
     passkeys: await get("/api/auth/passkeys"),
+    providerAccount: await get(`/api/provider-accounts/${a.providerAccount}`),
   });
 }
 
@@ -188,6 +196,7 @@ beforeAll(async () => {
     })).json().scene.id;
     await call(cookie, "POST", `/api/scenes/${store.scene}/characters`, { characterId: store.character });
     store.sceneRefLink = (await call(cookie, "POST", `/api/scenes/${store.scene}/references`, { environmentReferenceId: store.envRef })).json().item.id;
+    store.providerAccount = (await call(cookie, "POST", "/api/provider-accounts", { adapterId: "simulated-image", apiKey: `fake_ok_secret-de-${who}-0011223344` })).json().account.id;
   }
   // Passkey de A, insérée directement (la création réelle exige un authentificateur, testée en E2E).
   a.passkey = "cGFzc2tleS1kZS1h";
@@ -275,6 +284,9 @@ describe("le compte B ne peut rien faire sur les ressources du compte A", () => 
     expect(dash).toMatchObject({ projects: 1, characters: 1, episodes: 1, assets: 2, environments: 1, scenes: 1 });
     expect(JSON.stringify(dash.recentActivity)).not.toContain(a.character);
     expect((await call(B, "GET", "/api/auth/passkeys")).json().items).toEqual([]);
+    const providersB = (await call(B, "GET", "/api/providers")).body;
+    expect(providersB).not.toContain(a.providerAccount);
+    expect(providersB).not.toContain("secret-de-A");
   });
 
   it("le fichier de A n'est pas téléchargeable par B, même en devinant le numéro de version", async () => {

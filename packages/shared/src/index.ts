@@ -267,3 +267,40 @@ export const sceneReferenceSchema = z.object({
   note: optText(500),
 }).refine((o) => Boolean(o.characterReferenceId) !== Boolean(o.environmentReferenceId), "Indique une référence de personnage OU de décor");
 export const episodeEnvironmentSchema = z.object({ environmentId: z.string().uuid(), defaultVariantId: z.string().uuid().nullable().optional() });
+
+// =============================================================================
+//  PHASE 4.1 : PROVIDER HUB (fournisseurs IA et identifiants)
+// =============================================================================
+
+export const GENERATION_KINDS = ["image", "video", "voice"] as const;
+export type GenerationKind = (typeof GENERATION_KINDS)[number];
+export const GENERATION_KIND_LABELS: Record<GenerationKind, string> = { image: "Images", video: "Vidéo", voice: "Voix" };
+
+export type ProviderAccountStatus = "not_configured" | "active" | "error" | "quota_exhausted";
+export const PROVIDER_STATUS_LABELS: Record<ProviderAccountStatus, string> = {
+  not_configured: "Non configuré", active: "Actif", error: "En erreur", quota_exhausted: "Quota épuisé",
+};
+
+/** Clé API : caractères imprimables sans espace. La valeur n'est jamais renvoyée ni journalisée. */
+export const apiKeySchema = z.string().trim().min(8, "Clé trop courte").max(4096, "Clé trop longue")
+  .regex(/^[\x21-\x7e]+$/, "La clé contient des caractères non autorisés (espaces, accents…)");
+export const providerAccountCreateSchema = z.object({ adapterId: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/), apiKey: apiKeySchema });
+export const providerCredentialSchema = z.object({ apiKey: apiKeySchema });
+export const confirmSchema = z.object({ confirm: z.literal(true) });
+
+export interface ProviderCredentialInfo {
+  id: string; last4: string; keyVersion: string; createdAt: string;
+  revokedAt: string | null; revokeReason: "replaced" | "revoked_by_user" | "master_key_lost" | null;
+}
+export interface ProviderAccountInfo {
+  id: string; adapterId: string; status: ProviderAccountStatus; lastErrorCode: string | null; lastCheckAt: string | null;
+  credential: ProviderCredentialInfo | null;
+}
+export interface ProviderAdapterInfo {
+  id: string; label: string; kinds: GenerationKind[]; simulated: boolean; docsUrl: string | null; verifiedAt: string | null;
+  models: number; account: ProviderAccountInfo | null;
+}
+export interface ProviderModelInfo {
+  adapterId: string; modelId: string; kind: GenerationKind; label: string; simulated: boolean;
+  capabilities: Record<string, unknown>; pricing: Record<string, unknown> | null;
+}

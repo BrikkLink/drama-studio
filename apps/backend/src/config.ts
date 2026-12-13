@@ -16,9 +16,19 @@ const schema = z.object({
   MAX_IMAGE_MB: z.coerce.number().positive().default(50),
   MAX_AUDIO_MB: z.coerce.number().positive().default(300),
   MAX_VIDEO_MB: z.coerce.number().positive().default(2048),
+  /** Fichier du trousseau de clés maîtresses (production : /etc/drama-studio/credentials.keys). */
+  CREDENTIALS_KEYRING_FILE: z.string().min(1).optional(),
+  /** Trousseau en ligne (tests et développement uniquement), même format que le fichier, entrées séparées par « ; ». */
+  CREDENTIALS_KEYRING: z.string().min(1).optional(),
+  /** Force la version active (sinon : ligne « active= » du trousseau, ou la dernière version). */
+  CREDENTIALS_ACTIVE_KEY: z.string().regex(/^v[0-9]{1,4}$/).optional(),
+  /** Adaptateurs simulés (aucun appel externe). Par défaut : activés hors production, désactivés en production. */
+  ENABLE_SIMULATED_PROVIDERS: z.enum(["true", "false"]).optional(),
 });
 
-export type AppConfig = Omit<z.infer<typeof schema>, "RP_ID"> & { RP_ID: string; isProd: boolean };
+export type AppConfig = Omit<z.infer<typeof schema>, "RP_ID" | "ENABLE_SIMULATED_PROVIDERS"> & {
+  RP_ID: string; isProd: boolean; simulatedProviders: boolean;
+};
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = schema.safeParse(env);
@@ -27,10 +37,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     const keys = parsed.error.issues.map((i) => i.path.join(".")).join(", ");
     throw new Error(`Configuration invalide : ${keys}`);
   }
+  const { ENABLE_SIMULATED_PROVIDERS, ...data } = parsed.data;
+  const isProd = data.NODE_ENV === "production";
   return {
-    ...parsed.data,
-    STORAGE_DIR: path.resolve(parsed.data.STORAGE_DIR),
-    RP_ID: parsed.data.RP_ID ?? new URL(parsed.data.WEB_ORIGIN).hostname,
-    isProd: parsed.data.NODE_ENV === "production",
+    ...data,
+    simulatedProviders: ENABLE_SIMULATED_PROVIDERS ? ENABLE_SIMULATED_PROVIDERS === "true" : !isProd,
+    STORAGE_DIR: path.resolve(data.STORAGE_DIR),
+    RP_ID: data.RP_ID ?? new URL(data.WEB_ORIGIN).hostname,
+    isProd,
   };
 }

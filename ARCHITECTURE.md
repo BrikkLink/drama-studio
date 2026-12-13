@@ -43,3 +43,17 @@ Le test `isolation.test.ts` attaque chaque route protégée avec un second compt
 
 ## Sauvegardes
 Voir `docs/RECOVERY.md` : base + médias, chiffrées (restic), dépôt local + distant, restauration vérifiée par SHA-256.
+
+## Provider Hub et chiffrement des clés API (phase 4.1)
+- Paquet `packages/providers` : contrat commun (`GenerationProvider`, manifeste, erreurs normalisées) et adaptateurs. Phase 4.1 : **seuls deux adaptateurs simulés** existent (`simulated-image`, `simulated-media`) ; ils n'appellent rien, ne génèrent rien de réel et ne coûtent rien. Activés hors production uniquement (`ENABLE_SIMULATED_PROVIDERS`, défaut : `false` en production).
+- **Chiffrement** : AES-256-GCM (IV aléatoire 12 octets, tag 16 octets), une clé maîtresse de 32 octets par version (`v1`, `v2`…).
+  - Le trousseau vit dans `/etc/drama-studio/credentials.keys` (root:drama, 640), généré une seule fois par `install.sh`, **jamais écrasé**, **jamais** dans PostgreSQL, le dépôt, les journaux ni les sauvegardes.
+  - Chaque ligne chiffrée garde sa version de clé et l'**empreinte** de la clé (HMAC-SHA256 tronqué, ne permet pas de la retrouver) : une mauvaise clé sous le même nom est détectée au lieu de produire une erreur obscure.
+  - **Données associées (AAD)** = id de la ligne + compte fournisseur + utilisateur + adaptateur : un chiffré recopié ailleurs (autre compte, autre utilisateur) ne se déchiffre pas.
+  - Révocation ou remplacement = **effacement cryptographique** : chiffré, IV et tag mis à `null` (contrainte CHECK), seul l'historique (date, 4 derniers caractères, raison) reste.
+  - **Rotation** : `drama-credentials new-key` ajoute `vN+1` et la rend active ; les anciennes restent pour déchiffrer ; `rotate` re-chiffre tout (vérification avant validation, ligne par ligne, sous verrou) ; `retire vN` refuse tant qu'une clé l'utilise.
+  - **Perte** d'une clé maîtresse : `mark-lost vN --confirm` révoque uniquement les clés API concernées (à ressaisir) ; aucune autre donnée n'est touchée. Procédure : `docs/RECOVERY.md`.
+- La clé API déchiffrée n'existe qu'en mémoire le temps d'un appel ; messages d'erreur des fournisseurs remplacés par des messages fixes ; redaction défensive en plus.
+- Blocage **par fournisseur** : un compte en erreur, révoqué ou sans clé bloque ce fournisseur seulement (`resolveUsableCredential`).
+- Catalogue `provider_models` synchronisé au démarrage depuis les manifestes ; un modèle disparu devient indisponible, jamais supprimé. Prix absent = `null` (« non communiqué »).
+- Serveur sans trousseau : le Provider Hub reste lisible, l'enregistrement de clé répond 503, **rien d'autre ne change**.

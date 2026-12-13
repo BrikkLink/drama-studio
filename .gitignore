@@ -8,3 +8,4 @@ storage/
 coverage/
 *.log
 __pycache__/
+.vitest/

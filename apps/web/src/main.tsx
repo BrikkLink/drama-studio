@@ -18,6 +18,7 @@ import { EnvironmentsPage } from "./pages/EnvironmentsPage";
 import { EpisodePage } from "./pages/EpisodePage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { ProvidersPage } from "./pages/ProvidersPage";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
 
@@ -45,6 +46,7 @@ function App() {
         <Route path="/projects/:id" element={<ProjectPage />} />
         <Route path="/environments/:id" element={<EnvironmentPage />} />
         <Route path="/episodes/:id" element={<EpisodePage />} />
+        <Route path="/settings/providers" element={<ProvidersPage />} />
         <Route path="*" element={<DashboardPage />} />
       </Route>
     </Routes>

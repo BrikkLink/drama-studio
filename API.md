@@ -89,3 +89,15 @@ Toutes les routes sont sous `/api`. JSON sauf import (multipart). Erreurs : `{ "
 | POST 🔒 | `/scenes/:id/archive` | |
 | POST 🔒 | `/scenes/:id/characters` · `/characters/:characterId/remove` | Le personnage doit être relié au projet ; il rejoint la distribution de l'épisode |
 | POST 🔒 | `/scenes/:id/references` · `/references/:linkId/remove` | Référence d'un personnage **de la scène** ou du **décor de la scène** |
+
+## Provider Hub (phase 4.1)
+Aucune route ne renvoie une clé API (seulement ses 4 derniers caractères). Limite : 20 requêtes/min sur les routes qui écrivent ou vérifient.
+| Méthode | Route | Description |
+|---|---|---|
+| GET 🔒 | `/providers` | `{ encryption: "ready" \| "not_configured", adapters: [{ id, label, kinds, simulated, models, account }] }` |
+| GET 🔒 | `/providers/models?kind=image\|video\|voice` | Catalogue (modèles disponibles ; `pricing: null` = prix non communiqué) |
+| POST 🔒 | `/provider-accounts` | `{ adapterId, apiKey }` → 201 + vérification de connexion. 409 si déjà configuré · 400 fournisseur inconnu · 503 chiffrement non configuré |
+| GET 🔒 | `/provider-accounts/:id` | Compte + historique des clés (sans chiffré) |
+| POST 🔒 | `/provider-accounts/:id/credentials` | `{ apiKey }` remplace la clé (l'ancienne est effacée) puis vérifie |
+| POST 🔒 | `/provider-accounts/:id/check` | Vérification gratuite (aucune génération). 409 sans clé ou clé illisible |
+| POST 🔒 | `/provider-accounts/:id/revoke` | `{ confirm: true }` efface la clé ; le compte repasse « non configuré » |

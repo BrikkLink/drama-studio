@@ -29,6 +29,13 @@
       "when": 1797181510376,
       "tag": "0003_world_builder_scenes",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797183087642,
+      "tag": "0004_providers_hub",
+      "breakpoints": true
     }
   ]
 }

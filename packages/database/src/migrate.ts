@@ -4,9 +4,11 @@ import path from "node:path";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { createDatabase } from "./index.js";
 
-export async function runMigrations(connectionString: string): Promise<void> {
+export const MIGRATIONS_FOLDER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../migrations");
+
+/** `folder` sert uniquement aux tests de mise à niveau (copie partielle des migrations). */
+export async function runMigrations(connectionString: string, folder: string = MIGRATIONS_FOLDER): Promise<void> {
   const { db, pool } = createDatabase(connectionString);
-  const folder = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../migrations");
   try {
     await migrate(db, { migrationsFolder: folder });
   } finally {

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 — 13/12/2026 — Phase 4.1 : Provider Hub (fournisseurs simulés uniquement)
+- Migration `0004_providers_hub` (ajouts seuls) : `provider_accounts`, `provider_credentials`, `provider_models` ; clé composée (compte, utilisateur), une seule clé active par compte, chiffré effacé à la révocation (CHECK)
+- Chiffrement AES-256-GCM des clés API, trousseau de clés maîtresses versionné hors base (`/etc/drama-studio/credentials.keys`, jamais écrasé ni sauvegardé), empreinte de clé, données associées liant chaque chiffré à sa ligne/compte/utilisateur
+- Outil `drama-credentials` : status, verify, new-key, rotate, retire, mark-lost (aucune clé jamais affichée)
+- Paquet `@drama/providers` : contrat commun des fournisseurs + 2 adaptateurs **simulés** (aucun appel externe, désactivés en production)
+- API Provider Hub (7 routes) et écran « Fournisseurs IA » (Réglages)
+- Tests : `providers.test.ts` (30), `migration.test.ts` (4), isolation étendue aux 4 nouvelles routes, test navigateur `providers.py`
+- Modifications du fonctionnement existant (justifiées) : le démarrage synchronise le catalogue des modèles ; `runMigrations` accepte un dossier facultatif (tests) ; journaux : corps de requête et champs chiffrés masqués en plus ; `install.sh` crée le trousseau et installe `drama-credentials`
+
 ## 0.4.0 — 13/12/2026 — Sécurité, sauvegardes, World Builder, scènes
 - Sécurité : test d'isolation sur toutes les routes (72) avec contrôle de couverture automatique ; PostgreSQL : plus de connexion par défaut, comptes dédiés
 - Sauvegardes complètes base + médias (restic chiffré, local + distant), restauration isolée vérifiée par SHA-256, `docs/RECOVERY.md`

@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
 **Mis à jour :** 13/12/2026
-**Phase actuelle :** 2c — World Builder + structure séquences/scènes ✅ terminée
-**Prochaine étape :** mise en ligne Oracle (attend la VM, l'accès au dépôt et la destination de sauvegarde distante), puis phase 2b (Asset Vault : tags, collections, favoris, versions) ou phase 3 (Prompt Factory)
+**Phase actuelle :** 4.1 — Provider Hub (migration 0004, chiffrement des clés, faux adaptateur) ✅ terminée — **en attente de validation avant la 4.2**
+**Prochaine étape :** 4.2 Prompt Factory (après validation du rapport 4.1) ; en parallèle, mise en ligne Oracle (attend la VM)
 
-**Avancement estimé :** MVP ≈ 25 % · produit complet ≈ 12 % (la génération IA, la production et le montage ne sont pas commencés)
+**Avancement estimé :** MVP ≈ 30 % · produit complet ≈ 15 % (la génération IA, la production et le montage ne sont pas commencés)
 
 ## Terminé (avec preuve)
 | Fonctionnalité | Preuve |
@@ -20,6 +20,9 @@
 | Isolation entre comptes sur **toutes** les routes protégées (+ couverture automatique) | `isolation.test.ts` |
 | PostgreSQL : pas de connexion par défaut, comptes dédiés, appliqué par `install.sh` | vérification manuelle des 4 accès croisés refusés |
 | Sauvegarde base + médias, copie distante, restauration isolée vérifiée | `docs/RECOVERY.md` (procédure + résultats) |
+| **Provider Hub** : clés API chiffrées AES-256-GCM, jamais renvoyées / journalisées / sauvegardées en clair, remplacement, révocation, vérification, blocage par fournisseur | `providers.test.ts` (30), `providers.py` |
+| Trousseau versionné : rotation sans perte, mauvaise clé détectée, clé perdue → seules les clés API à ressaisir | `providers.test.ts` « rotation et récupération », `docs/RECOVERY.md` |
+| Migration 0004 sur base remplie sans perte (md5 de chaque table identique) | `migration.test.ts` (4) + copie de la prod simulée 0001 → 0004 |
 
 ## Migrations
 | Fichier | Contenu |
@@ -28,20 +31,24 @@
 | `0001_passkeys` | passkeys, défis WebAuthn |
 | `0002_character_vault` | 11 tables (personnages, références, tenues, expressions, voix, saisons, épisodes, distribution) |
 | `0003_world_builder_scenes` | 13 tables (décors, variantes, angles, objets, références de décor, liens projets/épisodes, séquences, scènes, personnages et références de scène) + clés composées ajoutées au Character Vault |
+| `0004_providers_hub` | 3 tables (comptes fournisseurs, clés chiffrées, catalogue) — ajouts uniquement |
 
 Vérifiées : base vide → 0003, et **mise à niveau d'une vraie sauvegarde en 0002 avec données** → 0003 (données conservées, intégrité OK).
 
 ## Tests (dernier passage : 13/12/2026)
-- Backend : **96 / 96** — `api` 25 · `characters` 35 · `isolation` 9 (72 routes attaquées + 29 attaques par le corps) · `world` 27
-- Navigateur (format téléphone + capture ordinateur) : `mobile_flow.py` ✅ · `character_vault.py` ✅ · `world_builder.py` ✅
+- Backend : **130 / 130** — `api` 25 · `characters` 35 · `isolation` 9 (76 routes attaquées + 29 attaques par le corps) · `world` 27 · `providers` 30 · `migration` 4
+- Navigateur (format téléphone) : `mobile_flow.py` ✅ · `character_vault.py` ✅ · `world_builder.py` ✅ · `providers.py` ✅
 - Sauvegarde / restauration : ✅ (voir RECOVERY.md)
-- **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle
+- **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle, `drama-credentials` dans son emballage systemd/sudo (testé en direct)
+- **Aucune génération réelle, aucun appel à un fournisseur, aucun déploiement** en phase 4.1
 
 ## Restant
 - Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
 - Phase 2b : Asset Vault (tags, collections, favoris, nouvelles versions, métadonnées)
 - Phase 3 : Prompt Factory, plans (shots), export JSON/PDF du storyboard
-- Phases 4 à 8 : connecteurs IA (gratuits vérifiés en priorité), coûts, worker média FFmpeg, production, Final Cut, stabilisation
+- Phase 4.2 Prompt Factory · 4.3 moteur (file, reprises, budgets) · 4.4–4.6 vrais adaptateurs (Cloudflare, PixVerse, Piper) · 4.7 coûts
+- Phases 5 à 8 : worker média FFmpeg, production, Final Cut, stabilisation
+- Avant mise en ligne : les 4 correctifs listés dans le dossier de préproduction (clés B2 dans backup.env, accès aux métadonnées Oracle, état « dernière sauvegarde », restauration de contrôle mensuelle)
 
 ## Limites connues
 - Bundle JS ~520 Ko : découpage par page à faire

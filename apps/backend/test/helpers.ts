@@ -11,6 +11,10 @@ import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 
 export const DB_URL = process.env.TEST_DATABASE_URL ?? "postgresql://drama:drama@localhost:5432/drama_studio_test";
+/** Trousseau de TEST uniquement (clés aléatoires générées pour cette suite, sans valeur ailleurs). */
+export const TEST_KEY_V1 = "Zm9yLXRlc3RzLW9ubHktbm90LWEtcmVhbC1rZXkhISE=";
+export const TEST_KEY_V2 = "p3P0uQGY+y31Z7LhXasc9cxrKZFBAhPrEFZV7SAFcxk=";
+export const TEST_KEYRING = `v1=${TEST_KEY_V1}`;
 export const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 export interface TestEnv {
@@ -21,7 +25,7 @@ export interface TestEnv {
 }
 
 /** Base de test remise à zéro + migrations réelles + application neuve. */
-export async function setupTestEnv(env: Record<string, string> = {}): Promise<TestEnv> {
+export async function setupTestEnv(env: Record<string, string> = {}, opts: { logStream?: NodeJS.WritableStream } = {}): Promise<TestEnv> {
   const admin = new pg.Pool({ connectionString: DB_URL });
   await admin.query("drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;");
   await admin.end();
@@ -29,10 +33,10 @@ export async function setupTestEnv(env: Record<string, string> = {}): Promise<Te
   const storageDir = await mkdtemp(path.join(tmpdir(), "drama-test-"));
   const config = loadConfig({
     NODE_ENV: "test", DATABASE_URL: DB_URL, STORAGE_DIR: storageDir, WEB_ORIGIN: "http://localhost:5173",
-    ALLOW_REGISTRATION: "true", ...env,
+    ALLOW_REGISTRATION: "true", CREDENTIALS_KEYRING: TEST_KEYRING, ...env,
   });
   const { db, pool } = createDatabase(DB_URL);
-  const app = await buildApp(config, db, { logger: false });
+  const app = await buildApp(config, db, { logger: false, ...(opts.logStream ? { logger: true, logStream: opts.logStream } : {}) });
   return {
     app, pool, storageDir,
     close: async () => { await app.close(); await pool.end(); await rm(storageDir, { recursive: true, force: true }); },

@@ -27,8 +27,19 @@ Sur une base vide, API lancée avec `SETUP_CODE`, front servi par `vite preview`
 API_PROXY=http://localhost:3002 pnpm --filter @drama/web preview   # si l'API écoute sur 3002
 python3 tests/e2e/mobile_flow.py     http://localhost:4173 <SETUP_CODE> apps/backend/test/fixtures [captures/]
 python3 tests/e2e/character_vault.py http://localhost:4173 <SETUP_CODE> apps/backend/test/fixtures [captures/]
+python3 tests/e2e/world_builder.py   http://localhost:4173 <SETUP_CODE> apps/backend/test/fixtures [captures/]
+python3 tests/e2e/providers.py       http://localhost:4173 <SETUP_CODE> [captures/]
 ```
-Chaque script attend une base vide (il crée le premier compte).
+Chaque script attend une base vide (il crée le premier compte). L'API de test doit recevoir un trousseau jetable :
+```bash
+CREDENTIALS_KEYRING="v1=$(openssl rand -base64 32)"   # jamais une clé de production
+```
+
+## Clés maîtresses en développement
+- Tests : trousseau fixe de test dans `apps/backend/test/helpers.ts` (sans valeur ailleurs).
+- Développement local : `CREDENTIALS_KEYRING` dans `.env` (non versionné) ou `CREDENTIALS_KEYRING_FILE`.
+- Sans trousseau : l'app fonctionne, seul l'enregistrement de clés API est refusé (503).
+- Outil : `pnpm --filter @drama/backend exec tsx src/cli/credentials.ts status|verify|new-key|rotate|retire|mark-lost`.
 
 ## Règles
 - Aucune fausse donnée ni faux bouton : une section non construite affiche « Non disponible — Phase X ».

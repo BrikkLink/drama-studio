@@ -77,8 +77,19 @@ Ajouts au Character Vault dans la même migration : tenue / expression **du mêm
 
 Note : l'ordre des instructions de `0003` a été ajusté à la main (index uniques avant les clés composées) ; `drizzle-kit generate` confirme que le schéma reste synchronisé.
 
+## Provider Hub (migration 0004, phase 4.1)
+Uniquement des ajouts : 3 types, 3 tables. Aucune table existante modifiée.
+| Table | Rôle | Garanties |
+|---|---|---|
+| `provider_accounts` | Fournisseur activé par un compte (`adapter_id`, `status`, `last_error_code`, `last_check_at`) | unique (`user_id`, `adapter_id`) ; unique (`id`, `user_id`) pour la clé composée ; format d'`adapter_id` ; état `error` ⇒ code d'erreur |
+| `provider_credentials` | Clé API chiffrée : `key_version`, `key_fingerprint`, `ciphertext`, `iv`, `auth_tag` (bytea), `last4`, `revoked_at`, `revoke_reason` | **clé composée** (`account_id`, `user_id`) → `provider_accounts` ; **une seule clé active** par compte (index unique partiel) ; active ⇒ chiffré présent ; révoquée ⇒ chiffré effacé + raison ; IV 12 octets, tag 16 octets |
+| `provider_models` | Catalogue des modèles (type, capacités, prix ou `null`, disponible, simulé) | unique (`adapter_id`, `model_id`) |
+
+Note : comme pour `0003`, l'ordre de `0004` a été ajusté (index uniques avant la clé composée) ; `drizzle-kit generate` confirme « No schema changes ».
+Vérifiée : base vide → 0004 ; base remplie en 0003 → 0004 (empreinte md5 de chaque table existante identique, test `migration.test.ts`) ; copie de la base de production simulée 0001 → 0004 (9 tables identiques).
+
 ## Tables prévues (phases suivantes)
-shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompts, prompt_versions, providers, provider_models, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
+shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompt_templates, prompt_template_versions, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 
 ## Commandes
 ```bash

@@ -2,7 +2,7 @@
 // Les tables des phases suivantes arrivent par migrations successives.
 import { sql } from "drizzle-orm";
 import {
-  type AnyPgColumn, type PgTableExtraConfigValue, bigint, boolean, char, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid,
+  type AnyPgColumn, type PgTableExtraConfigValue, bigint, boolean, char, check, customType, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -522,4 +522,83 @@ export const sceneReferences = pgTable("scene_references", {
   check("scene_references_exactly_one", sql`num_nonnulls(${t.characterReferenceId}, ${t.environmentReferenceId}) = 1`),
   uniqueIndex("scene_references_char_uq").on(t.sceneId, t.characterReferenceId).where(sql`${t.characterReferenceId} is not null`),
   uniqueIndex("scene_references_env_uq").on(t.sceneId, t.environmentReferenceId).where(sql`${t.environmentReferenceId} is not null`),
+]);
+
+// ---------- Phase 4.1 : Provider Hub (fournisseurs IA, identifiants chiffrés, catalogue) ----------
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+export const providerAccountStatus = pgEnum("provider_account_status", ["not_configured", "active", "error", "quota_exhausted"]);
+export const credentialRevokeReason = pgEnum("credential_revoke_reason", ["replaced", "revoked_by_user", "master_key_lost"]);
+export const generationKind = pgEnum("generation_kind", ["image", "video", "voice"]);
+
+/** Un fournisseur activé par un compte. Un seul compte par (utilisateur, adaptateur). */
+export const providerAccounts = pgTable("provider_accounts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  adapterId: text("adapter_id").notNull(),
+  status: providerAccountStatus("status").notNull().default("not_configured"),
+  /** Code d'erreur normalisé (jamais le message brut du fournisseur). */
+  lastErrorCode: text("last_error_code"),
+  lastCheckAt: ts("last_check_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  uniqueIndex("provider_accounts_user_adapter_uq").on(t.userId, t.adapterId),
+  uniqueIndex("provider_accounts_id_user_uq").on(t.id, t.userId),
+  check("provider_accounts_adapter_format", sql`${t.adapterId} ~ '^[a-z0-9][a-z0-9-]{1,40}$'`),
+  check("provider_accounts_error_has_code", sql`${t.status} <> 'error' or ${t.lastErrorCode} is not null`),
+]);
+
+/**
+ * Identifiant d'un fournisseur (clé API), chiffré AES-256-GCM avec une clé maîtresse versionnée
+ * qui n'est JAMAIS en base. Données associées (AAD) = id de la ligne + compte + utilisateur + adaptateur :
+ * une ligne copiée vers un autre compte ne se déchiffre pas.
+ * À la révocation ou au remplacement, le chiffré est effacé ; seul l'historique reste.
+ */
+export const providerCredentials = pgTable("provider_credentials", {
+  id: uuid("id").primaryKey(),
+  accountId: uuid("account_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  keyVersion: text("key_version").notNull(),
+  /** Empreinte publique de la clé maîtresse utilisée (détecte une mauvaise clé sous le même nom). */
+  keyFingerprint: char("key_fingerprint", { length: 16 }).notNull(),
+  ciphertext: bytea("ciphertext"),
+  iv: bytea("iv"),
+  authTag: bytea("auth_tag"),
+  last4: text("last4").notNull(),
+  createdAt: createdAt(),
+  reencryptedAt: ts("reencrypted_at"),
+  revokedAt: ts("revoked_at"),
+  revokeReason: credentialRevokeReason("revoke_reason"),
+}, (t) => [
+  foreignKey({ name: "provider_credentials_account_same_user_fk", columns: [t.accountId, t.userId], foreignColumns: [providerAccounts.id, providerAccounts.userId] }).onDelete("restrict"),
+  uniqueIndex("provider_credentials_one_active").on(t.accountId).where(sql`${t.revokedAt} is null`),
+  index("provider_credentials_key_version_idx").on(t.keyVersion),
+  check("provider_credentials_active_has_secret", sql`${t.revokedAt} is not null or (${t.ciphertext} is not null and ${t.iv} is not null and ${t.authTag} is not null)`),
+  check("provider_credentials_revoked_is_wiped", sql`${t.revokedAt} is null or (${t.ciphertext} is null and ${t.iv} is null and ${t.authTag} is null and ${t.revokeReason} is not null)`),
+  check("provider_credentials_iv_len", sql`${t.iv} is null or octet_length(${t.iv}) = 12`),
+  check("provider_credentials_tag_len", sql`${t.authTag} is null or octet_length(${t.authTag}) = 16`),
+  check("provider_credentials_last4_len", sql`char_length(${t.last4}) between 1 and 4`),
+  check("provider_credentials_key_version_format", sql`${t.keyVersion} ~ '^v[0-9]{1,4}$'`),
+]);
+
+/** Catalogue des modèles, synchronisé depuis les manifestes des adaptateurs (jamais supprimé : marqué indisponible). */
+export const providerModels = pgTable("provider_models", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  adapterId: text("adapter_id").notNull(),
+  modelId: text("model_id").notNull(),
+  kind: generationKind("kind").notNull(),
+  label: text("label").notNull(),
+  capabilities: jsonb("capabilities").notNull().default({}),
+  /** null = prix non communiqué par le fournisseur. Jamais de prix inventé. */
+  pricing: jsonb("pricing"),
+  available: boolean("available").notNull().default(true),
+  isSimulated: boolean("is_simulated").notNull().default(false),
+  docsUrl: text("docs_url"),
+  verifiedAt: ts("verified_at"),
+  syncedAt: ts("synced_at").notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("provider_models_adapter_model_uq").on(t.adapterId, t.modelId),
+  index("provider_models_kind_idx").on(t.kind, t.available),
 ]);

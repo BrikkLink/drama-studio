@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fingerprint, LogOut, Trash2 } from "lucide-react";
+import { Fingerprint, LogOut, PlugZap, Trash2 } from "lucide-react";
+import { Link } from "react-router";
 import type { PasskeyInfo } from "@drama/shared";
 import { api, ApiError } from "../lib/api";
 import { addPasskey, deviceName, passkeySupported } from "../lib/passkey";
@@ -66,7 +67,8 @@ export function SettingsPage() {
 
         <section className="card space-y-2 lg:col-span-2">
           <h2 className="font-semibold">Fournisseurs IA &amp; clés API</h2>
-          <p className="text-sm text-muted">Aucun fournisseur connecté. La gestion sécurisée des clés (stockées chiffrées sur le serveur, jamais dans le navigateur) arrive en phase 4.</p>
+          <p className="text-sm text-muted">Clés stockées chiffrées sur le serveur, jamais renvoyées au navigateur.</p>
+          <Link to="/settings/providers" className="btn-ghost w-full"><PlugZap size={20} />Gérer les fournisseurs</Link>
         </section>
       </div>
     </>

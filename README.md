@@ -11,6 +11,8 @@ Studio personnel de production audiovisuelle assistée par IA (mini-séries, fil
 - Asset Vault : import multiple (PNG, JPG, WEBP, SVG, MP4, MOV, MP3, WAV, AAC, FLAC), détection du vrai format, doublons, prévisualisation, recherche, filtres, archivage
 - Character Vault : personnages (identité, personnalité, cohérence), références visuelles versionnées liées à l'Asset Vault, tenues, expressions, voix, projets et épisodes
 - Connexion par empreinte digitale, session d'un an
+- World Builder (décors, variantes, angles, objets) et structure épisode → séquences → scènes
+- Provider Hub : clés API chiffrées (AES-256-GCM versionné), vérification, révocation, catalogue — avec adaptateurs **simulés** uniquement (aucune génération réelle à ce stade)
 - Dashboard avec chiffres réels uniquement
 
 ## Démarrage rapide
@@ -21,3 +23,4 @@ Voir [DEVELOPMENT.md](DEVELOPMENT.md).
 - [DATABASE.md](DATABASE.md) — schéma
 - [API.md](API.md) — routes
 - [CHANGELOG.md](CHANGELOG.md)
+- [docs/RECOVERY.md](docs/RECOVERY.md) — sauvegardes, restauration, clés maîtresses
