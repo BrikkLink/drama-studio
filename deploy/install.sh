@@ -108,6 +108,11 @@ ALTER ROLE drama NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
 REVOKE CONNECT, TEMPORARY ON DATABASE drama_studio FROM PUBLIC;
 GRANT  CONNECT, TEMPORARY ON DATABASE drama_studio TO drama;
 REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+-- Les journaux de PostgreSQL ne contiennent jamais les VALEURS des requêtes (emails, chiffrés…),
+-- même si la journalisation des requêtes lentes est activée un jour.
+ALTER SYSTEM SET log_parameter_max_length = 0;
+ALTER SYSTEM SET log_parameter_max_length_on_error = 0;
+SELECT pg_reload_conf();
 SQL
 
 # ---------- Configuration de l'API ----------

@@ -7,7 +7,7 @@ import { ZodError } from "zod";
 import { sql, type Database } from "@drama/database";
 import type { AppConfig } from "./config.js";
 import { SESSION_COOKIE, resolveSession, setSessionCookie } from "./lib/auth.js";
-import { HttpError } from "./lib/errors.js";
+import { HttpError, loggableError } from "./lib/errors.js";
 import { LocalStorage } from "./lib/storage.js";
 import { assetRoutes } from "./routes/assets.js";
 import { characterRoutes } from "./routes/characters.js";
@@ -39,11 +39,25 @@ export const REDACT_PATHS = [
   "*.ciphertext", "*.authTag", "*.iv", "req.body",
 ];
 
+/** « /a?x=1&key=SECRET » → « /a?x=…&key=… » : on garde les noms, jamais les valeurs. */
+export function maskQuery(url: string): string {
+  const i = url.indexOf("?");
+  if (i < 0) return url;
+  const names = url.slice(i + 1).split("&").filter(Boolean).map((p) => `${decodeURIComponent(p.split("=")[0] ?? "").slice(0, 40)}=…`);
+  return `${url.slice(0, i)}?${names.join("&")}`;
+}
+
 export async function buildApp(config: AppConfig, db: Database, opts: { logger?: boolean; logStream?: NodeJS.WritableStream } = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger === false ? false : {
       level: config.isProd ? "info" : "debug",
       redact: { paths: REDACT_PATHS, censor: "[masqué]" },
+      // Adresse journalisée sans les VALEURS des paramètres d'URL (un secret mis par erreur dans « ?key=… » ne fuit pas).
+      serializers: {
+        req: (req: { method: string; url: string; hostname?: string; ip?: string; socket?: { remotePort?: number } }) => ({
+          method: req.method, url: maskQuery(req.url), host: req.hostname, remoteAddress: req.ip, remotePort: req.socket?.remotePort,
+        }),
+      },
       ...(opts.logStream ? { stream: opts.logStream } : {}),
     },
     trustProxy: config.isProd,
@@ -98,7 +112,7 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
       return reply.code(413).send({ error: "too_large", message: "Fichier trop volumineux" });
     }
     if (status < 500) return reply.code(status).send({ error: "request", message: err.message });
-    req.log.error({ err }, "Erreur serveur");
+    req.log.error({ error: loggableError(err) }, "Erreur serveur");
     return reply.code(500).send({ error: "internal", message: "Erreur interne" });
   });
 

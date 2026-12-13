@@ -57,3 +57,13 @@ Voir `docs/RECOVERY.md` : base + médias, chiffrées (restic), dépôt local + d
 - Blocage **par fournisseur** : un compte en erreur, révoqué ou sans clé bloque ce fournisseur seulement (`resolveUsableCredential`).
 - Catalogue `provider_models` synchronisé au démarrage depuis les manifestes ; un modèle disparu devient indisponible, jamais supprimé. Prix absent = `null` (« non communiqué »).
 - Serveur sans trousseau : le Provider Hub reste lisible, l'enregistrement de clé répond 503, **rien d'autre ne change**.
+
+## Fuites de secrets : ce qui est vérifié (13/12/2026)
+| Canal | Protection | Preuve |
+|---|---|---|
+| En-têtes de réponse | aucune valeur sensible ; `Cache-Control: no-store` sur tout le Provider Hub ; `-Server` côté Caddy | `leaks.test.ts` (vraie socket) + Caddy réel |
+| Journal de l'API | aucun en-tête de requête journalisé ; corps masqué ; **valeurs des paramètres d'URL masquées** (`?key=…`) ; erreurs 500 sans les **valeurs des requêtes SQL** (`params: [masqués]`, code PostgreSQL conservé) | `leaks.test.ts` |
+| SDK fournisseur qui recopie la clé dans ses erreurs | message fixe, code normalisé, rien en base | adaptateur simulé `fake_throw…` |
+| Caddy | aucun journal d'accès (pas de directive `log`) | Caddyfile de production lancé devant l'API : 0 ligne d'accès, 0 secret |
+| PostgreSQL | la clé API n'y entre jamais en clair ; `install.sh` fixe `log_parameter_max_length = 0` (et `_on_error`) | journal de la journée : 0 secret ; avec journalisation de toutes les requêtes : 38 requêtes avec valeurs sans le réglage, 0 avec |
+| Sauvegardes | uniquement du chiffré, trousseau exclu | voir `docs/RECOVERY.md` |

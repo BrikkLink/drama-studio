@@ -1,6 +1,9 @@
 /**
  * drama-credentials — administration du trousseau des clés maîtresses (aucune clé n'est jamais affichée).
  *
+ *   fingerprints [--compare <fichier>]
+ *                       empreinte publique de chaque version (ne permet pas de retrouver la clé) ;
+ *                       --compare vérifie qu'une copie externe (gestionnaire de mots de passe, clé USB) est identique
  *   status              versions du trousseau, version active, nombre de clés API par version, versions manquantes
  *   verify              déchiffre chaque clé API active en mémoire et compte les échecs (sans rien afficher d'autre)
  *   new-key             ajoute une nouvelle version au fichier du trousseau et la rend active (ancienne gardée)
@@ -15,7 +18,7 @@ import { chmodSync, chownSync, readFileSync, renameSync, statSync, writeFileSync
 import {
   and, createDatabase, eq, isNull, ne, providerAccounts, providerCredentials, sql,
 } from "@drama/database";
-import { CredentialDecryptError, credentialAad, loadKeyring, newMasterKey, parseKeyring } from "../lib/crypto.js";
+import { CredentialDecryptError, KeyringError, credentialAad, loadKeyring, newMasterKey, parseKeyring } from "../lib/crypto.js";
 
 const [cmd, arg, flag] = process.argv.slice(2);
 const out = (s: string) => process.stdout.write(s + "\n");
@@ -54,6 +57,25 @@ async function activeRows(d: ReturnType<typeof db>["db"]) {
 
 async function main() {
   switch (cmd) {
+    case "fingerprints": {
+      const k = keyring();
+      for (const v of k.versions) out(`${v}${v === k.active ? " (active)" : ""} : ${k.fingerprint(v)}`);
+      if (arg === "--compare") {
+        if (!flag) fail("usage : fingerprints --compare <fichier>");
+        let copy;
+        try { copy = parseKeyring(readFileSync(flag!, "utf8")); } catch { fail("copie externe illisible ou invalide"); }
+        let bad = 0;
+        for (const v of k.versions) {
+          const same = copy!.fingerprint(v) === k.fingerprint(v);
+          if (!same) bad++;
+          out(`  copie ${v} : ${copy!.has(v) ? (same ? "identique" : "DIFFÉRENTE") : "ABSENTE"}`);
+        }
+        if (copy!.active !== k.active) { bad++; out(`  copie : version active ${copy!.active} au lieu de ${k.active}`); }
+        out(bad ? "La copie externe N'EST PAS à jour." : "La copie externe est complète et à jour.");
+        process.exit(bad ? 4 : 0);
+      }
+      return;
+    }
     case "status": {
       const k = keyring();
       const { db: d, pool } = db();
@@ -151,9 +173,19 @@ async function main() {
       return;
     }
     default:
-      out("usage : drama-credentials status | verify | new-key | rotate | retire <vN> | mark-lost <vN> --confirm");
+      out("usage : drama-credentials fingerprints [--compare <fichier>] | status | verify | new-key | rotate | retire <vN> | mark-lost <vN> --confirm");
       process.exit(cmd ? 1 : 0);
   }
 }
 
-await main();
+try {
+  await main();
+} catch (e) {
+  // Jamais de pile d'exécution brute : un message court, sans valeur secrète (les erreurs du trousseau n'en contiennent pas).
+  const code = (e as { code?: string }).code;
+  const msg = e instanceof KeyringError ? e.message
+    : code === "EACCES" || code === "EPERM" ? "droits insuffisants sur le trousseau (lancer avec sudo)"
+    : code === "ECONNREFUSED" ? "base de données injoignable"
+    : "erreur inattendue";
+  fail(msg);
+}

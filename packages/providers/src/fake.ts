@@ -6,6 +6,7 @@
  * Comportement piloté par la clé (vérification de connexion) :
  *   fake_ok…       → connexion acceptée
  *   fake_invalid…  → auth_invalid      fake_quota… → quota_exhausted      fake_down… → provider_5xx
+ *   fake_throw…    → lève une erreur dont le message CONTIENT la clé (simule un SDK qui fuit, pour tester le masquage)
  *   autre chose    → auth_invalid (comme un vrai fournisseur qui ne reconnaît pas la clé)
  * Comportement piloté par le prompt (génération) : « [[fail:<code>]] » fait échouer, « [[async]] » rend une tâche à interroger.
  */
@@ -20,6 +21,7 @@ const PNG_1X1 = Uint8Array.from(Buffer.from(
 class SimulatedError extends Error { constructor(public code: ProviderErrorCode) { super(code); } }
 
 function keyBehaviour(apiKey: string): HealthStatus {
+  if (apiKey.startsWith("fake_throw")) throw new Error(`SDK simulé : la clé ${apiKey} a été refusée par https://api.example.invalid/v1?key=${apiKey}`);
   if (apiKey.startsWith("fake_ok")) return { ok: true };
   if (apiKey.startsWith("fake_quota")) return { ok: false, error: providerError("quota_exhausted") };
   if (apiKey.startsWith("fake_down")) return { ok: false, error: providerError("provider_5xx") };

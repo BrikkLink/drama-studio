@@ -21,6 +21,8 @@ const strict = { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } };
 
 export async function providerRoutes(app: FastifyInstance, { db, providers }: AppContext) {
   app.addHook("preHandler", requireUser);
+  // Aucune réponse du Provider Hub ne doit être conservée par un cache (navigateur, proxy, CDN).
+  app.addHook("onSend", async (_req, reply) => { reply.header("cache-control", "no-store"); reply.header("pragma", "no-cache"); });
   const log = (req: Parameters<typeof logActivity>[1], action: string, accountId: string, meta: Record<string, unknown>) =>
     logActivity(db, req, `provider.${action}`, { entityType: "provider_account", entityId: accountId, meta });
 

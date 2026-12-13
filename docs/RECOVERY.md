@@ -73,3 +73,28 @@ Les clés API sont chiffrées en base ; la clé maîtresse est dans `/etc/drama-
 
 `drama-credentials` n'affiche jamais une clé, ne lance aucune génération et n'appelle aucun fournisseur.
 Procédures testées le 13/12/2026 (`apps/backend/test/providers.test.ts`) : ajout de v2 sans perte de lisibilité de v1, rotation de 3 clés vérifiées valeur par valeur, redémarrage de l'API sur le nouveau trousseau, mauvaise clé détectée par empreinte, clé perdue → seules les clés API révoquées. Écriture réelle du fichier (droits 640 conservés) vérifiée à la main.
+
+## Conservation externe du trousseau (vérifiée le 13/12/2026)
+**Règle** : le trousseau n'est JAMAIS dans les sauvegardes ordinaires (restic local, copie distante B2) ni dans Git (`*.keys` ignoré). Il est conservé à part, en deux endroits :
+1. le **gestionnaire de mots de passe** (entrée « DRAMA STUDIO — credentials.keys », contenu complet du fichier) ;
+2. une **copie hors ligne** (clé USB chiffrée ou papier), mise à jour à chaque `new-key`.
+
+**Vérifier une copie externe sans afficher de clé** :
+```bash
+sudo drama-credentials fingerprints                        # empreinte de chaque version en service
+sudo drama-credentials fingerprints --compare /chemin/copie.keys   # « complète et à jour » ou « N'EST PAS à jour » (code 4)
+```
+L'empreinte (HMAC-SHA256 tronqué) identifie une clé sans permettre de la retrouver : elle peut être notée à côté de la copie.
+À faire : après chaque `new-key`, et une fois par mois avec le test de restauration.
+
+**Preuves (13/12/2026)** :
+- sauvegarde réelle (`backup.sh`) avec 2 clés API chiffrées en base : aucun fichier de trousseau ni `/etc` dans les instantanés local et distant ; export de base restauré depuis la copie distante : 2 lignes chiffrées, 0 occurrence de la clé maîtresse ou des clés API ;
+- restauration de la copie distante dans une base isolée : sans trousseau → refus ; avec une mauvaise clé → `fingerprint_mismatch=2`, aucune valeur fausse ; avec la copie externe → 2/2 déchiffrées ;
+- `fingerprints --compare` : copie identique → code 0 ; copie différente → code 4.
+
+## Interruption d'une rotation (vérifiée le 13/12/2026)
+Chaque clé API est re-chiffrée dans sa propre transaction, sous verrou, avec relecture avant validation. Un arrêt brutal ne peut donc laisser qu'un mélange de lignes v1 et v2, toutes lisibles tant que les deux versions sont dans le trousseau. **Reprise = relancer `rotate`.**
+Testé deux fois avec `kill -9` sur 600 clés (`tests/system/rotation_interrupt.sh`, base jetable) : arrêt à 93 puis 62 lignes, aucune ligne à moitié écrite, aucun verrou restant, 600/600 valeurs exactes ; la reprise termine, une 3e exécution ne change rien, lecture finale possible avec la seule v2. Les lignes chiffrées avec une clé absente du trousseau ne sont jamais touchées (signalées en échec).
+
+## Droits du trousseau (vérifiés le 13/12/2026)
+`sudo bash tests/system/keyring_permissions.sh` rejoue l'extrait exact d'`install.sh` : fichier `root:drama 640` dans un dossier `root:drama 750`, non écrasé par une réinstallation ; `drama` lit mais ne peut ni écrire, ni créer, ni changer les droits ; `nobody` ne peut ni lire ni lister. L'API lancée sous `drama` fonctionne ; lancée sous un autre compte, elle refuse de démarrer (« Trousseau illisible », aucun secret dans le message). **À rejouer sur la VM Oracle** (le durcissement systemd `ProtectSystem=strict` n'existe pas dans l'environnement de développement).

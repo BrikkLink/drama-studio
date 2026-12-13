@@ -9,3 +9,6 @@ coverage/
 *.log
 __pycache__/
 .vitest/
+# Trousseau des clés maîtresses : jamais dans Git
+*.keys
+credentials.keys*
