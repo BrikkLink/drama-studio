@@ -19,6 +19,13 @@ import { projectRoutes } from "./routes/projects.js";
 
 export interface AppContext { db: Database; storage: LocalStorage; config: AppConfig }
 
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Liste des routes enregistrées (sert au test de couverture des contrôles d'accès). */
+    routeList: Array<{ method: string; url: string }>;
+  }
+}
+
 /** Chemins masqués dans tous les journaux : secrets, mots de passe, cookies, clés API. */
 export const REDACT_PATHS = [
   "req.headers.cookie", "req.headers.authorization", "req.headers['x-api-key']",
@@ -47,6 +54,11 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   await app.register(multipart, { limits: { files: 1, fields: 10, fileSize: maxFile, fieldSize: 10_000 } });
 
   app.decorateRequest("user", null);
+  const routeList: Array<{ method: string; url: string }> = [];
+  app.decorate("routeList", routeList);
+  app.addHook("onRoute", (r) => {
+    for (const m of [r.method].flat()) if (m !== "HEAD") routeList.push({ method: m, url: r.url });
+  });
 
   // Protection CSRF : toute requête qui modifie quelque chose doit venir du front autorisé.
   const allowedOrigin = new URL(config.WEB_ORIGIN).origin;

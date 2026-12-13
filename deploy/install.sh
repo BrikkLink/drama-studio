@@ -101,6 +101,15 @@ SQL
 fi
 DBPW=$(cat "$CONF_DIR/db.secret")
 
+# Durcissement (rejoué à chaque installation) : aucune connexion par défaut,
+# seul le compte de l'application accède à sa base ; aucun droit d'administration.
+sudo -u postgres psql -v ON_ERROR_STOP=1 -q <<'SQL'
+ALTER ROLE drama NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+REVOKE CONNECT, TEMPORARY ON DATABASE drama_studio FROM PUBLIC;
+GRANT  CONNECT, TEMPORARY ON DATABASE drama_studio TO drama;
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+SQL
+
 # ---------- Configuration de l'API ----------
 umask 077
 cat > "$CONF_DIR/api.env" <<ENV
