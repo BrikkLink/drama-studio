@@ -66,7 +66,7 @@ beforeAll(async () => {
   storageDir = await mkdtemp(path.join(tmpdir(), "drama-storage-"));
   config = loadConfig({
     NODE_ENV: "test", DATABASE_URL: DB_URL, STORAGE_DIR: storageDir, WEB_ORIGIN: ORIGIN,
-    ALLOW_REGISTRATION: "false", MAX_IMAGE_MB: "1",
+    ALLOW_REGISTRATION: "false", MAX_IMAGE_MB: "1", SETUP_CODE: "code-installation-test",
   });
   app = await newApp();
 });
@@ -95,13 +95,22 @@ describe("authentification", () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it("crée le premier compte et ouvre une session httpOnly", async () => {
-    expect((await app.inject({ method: "GET", url: "/api/auth/status" })).json().registrationOpen).toBe(true);
-    const res = await app.inject({ method: "POST", url: "/api/auth/register", payload: creds, headers: { origin: ORIGIN } });
+  it("exige le code d'installation pour le premier compte", async () => {
+    expect((await app.inject({ method: "GET", url: "/api/auth/status" })).json()).toMatchObject({ registrationOpen: true, setupCodeRequired: true });
+    const sans = await app.inject({ method: "POST", url: "/api/auth/register", payload: creds });
+    expect(sans.statusCode).toBe(403);
+    const faux = await app.inject({ method: "POST", url: "/api/auth/register", payload: { ...creds, setupCode: "mauvais-code" } });
+    expect(faux.statusCode).toBe(403);
+  });
+
+  it("crée le premier compte et ouvre une session httpOnly d'un an", async () => {
+    const res = await app.inject({ method: "POST", url: "/api/auth/register", payload: { ...creds, setupCode: "code-installation-test" }, headers: { origin: ORIGIN } });
     expect(res.statusCode).toBe(201);
     const c = res.cookies.find((x) => x.name === "ds_session");
     expect(c?.httpOnly).toBe(true);
     expect(c?.sameSite).toBe("Lax");
+    const days = (new Date(c!.expires!).getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(364);
     cookie = cookieOf(res);
   });
 
@@ -127,6 +136,55 @@ describe("authentification", () => {
     const all = logs.join("");
     expect(all).not.toContain(creds.password);
     expect(all).not.toMatch(/ds_session=[A-Za-z0-9_-]{20,}/);
+  });
+});
+
+describe("session longue", () => {
+  it("se prolonge automatiquement quand elle vieillit", async () => {
+    const admin = new pg.Pool({ connectionString: DB_URL });
+    await admin.query("update sessions set expires_at = now() + interval '10 days'");
+    const res = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } });
+    expect(res.statusCode).toBe(200);
+    const renewed = res.cookies.find((x) => x.name === "ds_session");
+    expect(renewed).toBeDefined();
+    const { rows } = await admin.query("select min(expires_at) as e from sessions");
+    await admin.end();
+    expect((new Date(rows[0].e).getTime() - Date.now()) / 86_400_000).toBeGreaterThan(364);
+  });
+
+  it("refuse une session expirée", async () => {
+    const admin = new pg.Pool({ connectionString: DB_URL });
+    const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: creds.email, password: creds.password } });
+    const c2 = cookieOf(login);
+    await admin.query("update sessions set expires_at = now() - interval '1 minute' where last_seen_at = (select max(last_seen_at) from sessions)");
+    await admin.end();
+    expect((await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: c2 } })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).statusCode).toBe(200);
+  });
+});
+
+describe("passkeys (protections serveur)", () => {
+  it("exige d'être connecté pour ajouter une empreinte", async () => {
+    expect((await app.inject({ method: "POST", url: "/api/auth/passkeys/register/options" })).statusCode).toBe(401);
+  });
+  it("génère des options d'enregistrement liées au domaine", async () => {
+    const res = await app.inject({ method: "POST", url: "/api/auth/passkeys/register/options", headers: { cookie } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().rp.id).toBe("localhost");
+    expect(res.json().authenticatorSelection.userVerification).toBe("required");
+  });
+  it("refuse une vérification sans défi valide", async () => {
+    const res = await app.inject({ method: "POST", url: "/api/auth/passkeys/login/verify",
+      payload: { response: { id: "abc", rawId: "abc", type: "public-key", response: {} } } });
+    expect(res.statusCode).toBe(400);
+  });
+  it("refuse une empreinte inconnue", async () => {
+    const opt = await app.inject({ method: "POST", url: "/api/auth/passkeys/login/options" });
+    const ch = opt.cookies.find((x) => x.name === "ds_challenge")!;
+    const res = await app.inject({ method: "POST", url: "/api/auth/passkeys/login/verify",
+      headers: { cookie: `ds_challenge=${ch.value}` },
+      payload: { response: { id: "inconnu", rawId: "inconnu", type: "public-key", response: {} } } });
+    expect(res.statusCode).toBe(401);
   });
 });
 

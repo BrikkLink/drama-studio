@@ -4,7 +4,7 @@ import { loginSchema, registerSchema } from "@drama/shared";
 import type { AppContext } from "../app.js";
 import {
   SESSION_COOKIE, createSession, currentUser, destroySession, hashPassword,
-  requireUser, setSessionCookie, verifyDummy, verifyPassword,
+  requireUser, safeEqual, setSessionCookie, verifyDummy, verifyPassword,
 } from "../lib/auth.js";
 import { logActivity } from "../lib/activity.js";
 import { HttpError, forbidden } from "../lib/errors.js";
@@ -17,13 +17,23 @@ export async function authRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get("/api/auth/status", async () => {
     const [row] = await db.select({ n: count() }).from(users);
     const hasUsers = (row?.n ?? 0) > 0;
-    return { registrationOpen: !hasUsers || config.ALLOW_REGISTRATION, hasUsers };
+    return {
+      registrationOpen: !hasUsers || config.ALLOW_REGISTRATION,
+      hasUsers,
+      setupCodeRequired: !hasUsers && Boolean(config.SETUP_CODE),
+    };
   });
 
   app.post("/api/auth/register", strict, async (req, reply) => {
     const input = registerSchema.parse(req.body);
     const [row] = await db.select({ n: count() }).from(users);
-    if ((row?.n ?? 0) > 0 && !config.ALLOW_REGISTRATION) throw forbidden("Inscriptions fermées");
+    const firstAccount = (row?.n ?? 0) === 0;
+    if (!firstAccount && !config.ALLOW_REGISTRATION) throw forbidden("Inscriptions fermées");
+    // Installation fraîche : le 1er compte exige le code d'installation choisi par le propriétaire.
+    if (firstAccount && config.SETUP_CODE && !safeEqual(input.setupCode ?? "", config.SETUP_CODE)) {
+      await logActivity(db, req, "auth.setup_code_rejected", { userId: null });
+      throw forbidden("Code d'installation incorrect");
+    }
 
     const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, input.email)).limit(1);
     if (existing.length) throw new HttpError(409, "email_taken", "Cet email est déjà utilisé");

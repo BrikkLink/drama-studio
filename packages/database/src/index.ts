@@ -3,7 +3,7 @@ import pg from "pg";
 import * as schema from "./schema.js";
 
 export * from "./schema.js";
-export { and, asc, desc, eq, isNull, sql, count } from "drizzle-orm";
+export { and, asc, desc, eq, isNull, lt, sql, count } from "drizzle-orm";
 
 export type Database = NodePgDatabase<typeof schema>;
 

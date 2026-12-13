@@ -15,6 +15,9 @@ const ACTION_LABELS: Record<string, string> = {
   "project.archive": "Projet archivé",
   "asset.import": "Média importé",
   "asset.archive": "Média archivé",
+  "auth.passkey_added": "Empreinte ajoutée",
+  "auth.passkey_removed": "Empreinte retirée",
+  "auth.setup_code_rejected": "Code d'installation refusé",
 };
 
 function Stat({ label, value }: { label: string; value: string | number }) {

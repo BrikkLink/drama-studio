@@ -104,3 +104,29 @@ export const activityLogs = pgTable("activity_logs", {
   ip: text("ip"),
   createdAt: createdAt(),
 }, (t) => [index("activity_user_idx").on(t.userId, t.createdAt)]);
+
+/** Passkeys (empreinte digitale / verrouillage écran) — WebAuthn. */
+export const passkeys = pgTable("passkeys", {
+  /** Identifiant de l'identifiant WebAuthn (base64url). */
+  id: text("id").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  /** Clé publique COSE, encodée en base64url. */
+  publicKey: text("public_key").notNull(),
+  counter: bigint("counter", { mode: "number" }).notNull().default(0),
+  transports: jsonb("transports").$type<string[]>().notNull().default([]),
+  deviceType: text("device_type").notNull(),
+  backedUp: boolean("backed_up").notNull().default(false),
+  name: text("name").notNull(),
+  createdAt: createdAt(),
+  lastUsedAt: ts("last_used_at"),
+}, (t) => [index("passkeys_user_idx").on(t.userId)]);
+
+/** Défis WebAuthn à usage unique (durée de vie 5 min). */
+export const authChallenges = pgTable("auth_challenges", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  challenge: text("challenge").notNull(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+  purpose: text("purpose").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  createdAt: createdAt(),
+}, (t) => [index("auth_challenges_expires_idx").on(t.expiresAt)]);

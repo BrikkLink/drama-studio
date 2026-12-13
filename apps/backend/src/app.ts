@@ -6,11 +6,12 @@ import rateLimit from "@fastify/rate-limit";
 import { ZodError } from "zod";
 import { sql, type Database } from "@drama/database";
 import type { AppConfig } from "./config.js";
-import { SESSION_COOKIE, resolveSession } from "./lib/auth.js";
+import { SESSION_COOKIE, resolveSession, setSessionCookie } from "./lib/auth.js";
 import { HttpError } from "./lib/errors.js";
 import { LocalStorage } from "./lib/storage.js";
 import { assetRoutes } from "./routes/assets.js";
 import { authRoutes } from "./routes/auth.js";
+import { passkeyRoutes } from "./routes/passkeys.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { projectRoutes } from "./routes/projects.js";
 
@@ -53,8 +54,12 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
     if (origin && origin !== allowedOrigin) throw new HttpError(403, "bad_origin", "Origine non autorisée");
   });
 
-  app.addHook("preHandler", async (req) => {
-    req.user = await resolveSession(db, req.cookies[SESSION_COOKIE]);
+  app.addHook("preHandler", async (req, reply) => {
+    const token = req.cookies[SESSION_COOKIE];
+    const session = await resolveSession(db, token);
+    req.user = session?.user ?? null;
+    // Session prolongée : on renvoie le cookie avec la nouvelle date d'expiration.
+    if (session?.renewedUntil && token) setSessionCookie(reply, token, session.renewedUntil, config.isProd);
   });
 
   app.setErrorHandler((err: FastifyError | Error, req, reply) => {
@@ -78,6 +83,7 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   });
 
   await app.register(async (s) => authRoutes(s, ctx));
+  await app.register(async (s) => passkeyRoutes(s, ctx));
   await app.register(async (s) => projectRoutes(s, ctx));
   await app.register(async (s) => assetRoutes(s, ctx));
   await app.register(async (s) => dashboardRoutes(s, ctx));

@@ -28,6 +28,7 @@ export const registerSchema = z.object({
   email: emailSchema,
   password: passwordSchema,
   displayName: z.string().trim().min(1).max(80),
+  setupCode: z.string().max(200).optional(),
 });
 export const loginSchema = z.object({
   email: emailSchema,
@@ -60,4 +61,13 @@ export interface DashboardStats {
   storageBytes: number;
   recentAssets: Array<{ id: string; name: string; kind: MediaKind; createdAt: string }>;
   recentActivity: Array<{ id: string; action: string; createdAt: string; meta: unknown }>;
+}
+
+export const passkeyNameSchema = z.string().trim().min(1).max(60);
+
+export interface PasskeyInfo {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
 }

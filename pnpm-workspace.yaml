@@ -4,3 +4,4 @@ packages:
 onlyBuiltDependencies:
   - "esbuild"
   - "@node-rs/argon2"
+autoInstallPeers: false
