@@ -12,13 +12,23 @@ pnpm --filter @drama/backend dev        # API sur :3001
 pnpm --filter @drama/web dev            # front sur :5173 (proxy /api)
 ```
 
-## Tests
-Base dédiée, vidée à chaque lancement :
+## Tests backend
+Base **dédiée** avec un **rôle dédié** (jamais le rôle de production), vidée à chaque lancement :
 ```bash
-createdb drama_studio_test
-TEST_DATABASE_URL=postgresql://drama:drama@localhost:5432/drama_studio_test pnpm --filter @drama/backend test
+sudo -u postgres psql -c "CREATE ROLE drama_test LOGIN PASSWORD '…'" -c "CREATE DATABASE drama_studio_test OWNER drama_test"
+TEST_DATABASE_URL=postgresql://drama_test:…@localhost:5432/drama_studio_test pnpm --filter @drama/backend test
 ```
 Les tests utilisent la vraie base, le vrai stockage disque et le vrai ffprobe (aucun mock).
+⚠️ Ne jamais utiliser `REASSIGN OWNED` pour préparer ce rôle : la commande transfère aussi les bases partagées.
+
+## Tests navigateur (Playwright, format téléphone)
+Sur une base vide, API lancée avec `SETUP_CODE`, front servi par `vite preview` :
+```bash
+API_PROXY=http://localhost:3002 pnpm --filter @drama/web preview   # si l'API écoute sur 3002
+python3 tests/e2e/mobile_flow.py     http://localhost:4173 <SETUP_CODE> apps/backend/test/fixtures [captures/]
+python3 tests/e2e/character_vault.py http://localhost:4173 <SETUP_CODE> apps/backend/test/fixtures [captures/]
+```
+Chaque script attend une base vide (il crée le premier compte).
 
 ## Règles
 - Aucune fausse donnée ni faux bouton : une section non construite affiche « Non disponible — Phase X ».

@@ -16,8 +16,8 @@ export interface Section {
 // Les 11 espaces du cahier des charges (§8), dans l'ordre.
 export const SECTIONS: Section[] = [
   { path: "/", label: "Dashboard", icon: LayoutDashboard, phase: null, primary: true },
-  { path: "/projects", label: "Projets", icon: FolderKanban, phase: null, primary: true },
-  { path: "/characters", label: "Personnages", icon: Users, phase: 2 },
+  { path: "/projects", label: "Projets", icon: FolderKanban, phase: null },
+  { path: "/characters", label: "Personnages", icon: Users, phase: null, primary: true },
   { path: "/environments", label: "Décors", icon: Map, phase: 2 },
   { path: "/assets", label: "Asset Vault", icon: Image, phase: null, primary: true },
   { path: "/prompts", label: "Prompt Factory", icon: Sparkles, phase: 3 },

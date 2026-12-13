@@ -8,6 +8,9 @@ import { useSession } from "./lib/session";
 import { SECTIONS } from "./lib/sections";
 import { AssetsPage } from "./pages/AssetsPage";
 import { AuthPage } from "./pages/AuthPage";
+import { CharacterPage } from "./pages/CharacterPage";
+import { CharactersPage } from "./pages/CharactersPage";
+import { ProjectPage } from "./pages/ProjectPage";
 import { ComingSoonPage } from "./pages/ComingSoonPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
@@ -18,6 +21,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, ref
 const PAGES: Record<string, React.ReactNode> = {
   "/": <DashboardPage />,
   "/projects": <ProjectsPage />,
+  "/characters": <CharactersPage />,
   "/assets": <AssetsPage />,
   "/settings": <SettingsPage />,
 };
@@ -33,6 +37,8 @@ function App() {
         {SECTIONS.map((s) => (
           <Route key={s.path} path={s.path} element={PAGES[s.path] ?? <ComingSoonPage section={s} />} />
         ))}
+        <Route path="/characters/:id" element={<CharacterPage />} />
+        <Route path="/projects/:id" element={<ProjectPage />} />
         <Route path="*" element={<DashboardPage />} />
       </Route>
     </Routes>

@@ -3,7 +3,7 @@
 PostgreSQL 16 · Drizzle ORM · identifiants UUID · horodatages `timestamptz`.
 Schéma : `packages/database/src/schema.ts`. Migrations SQL : `packages/database/migrations/`.
 
-## Tables (phase 1)
+## Tables (phase 1, migration 0000)
 | Table | Contenu |
 |---|---|
 | `users` | email unique, nom affiché, hash argon2id |
@@ -16,8 +16,39 @@ Schéma : `packages/database/src/schema.ts`. Migrations SQL : `packages/database
 
 Règles : pas de suppression en cascade sur les médias (`RESTRICT`), archivage logique, unicité (asset, version), index sur propriétaire/date et sur sha256 (doublons).
 
+## Tables d'authentification (migration 0001)
+| Table | Contenu |
+|---|---|
+| `passkeys` | identifiant WebAuthn, clé publique (base64url), compteur, appareil |
+| `auth_challenges` | défis WebAuthn à usage unique (5 min) |
+
+## Character Vault (migration 0002)
+```
+characters ─┬─ character_revisions            (instantané de la fiche à chaque modification)
+            ├─ character_projects ── projects ── seasons ── episodes ── episode_characters ── characters
+            ├─ character_outfits ─────┐
+            ├─ character_expressions ─┤
+            ├─ character_references ──┴─ character_reference_versions ──► asset_versions (Asset Vault)
+            └─ character_voices ──────────────────────────────────────► asset_versions (échantillon audio)
+```
+| Table | Contenu et règles |
+|---|---|
+| `characters` | identité (nom, surnom, description, âge fictif, personnalité, caractère, manière de parler, accent, langue, particularités visuelles), cohérence (prompt d'identité, `never_change[]`, `allowed_variations[]`), `revision` |
+| `character_revisions` | (character, revision) unique ; `snapshot` JSONB |
+| `character_projects` | clé primaire (character, project) |
+| `character_outfits` | nom, catégorie (main / alternative / seasonal), description, chaussures, accessoires, saison |
+| `character_expressions` | nom, description |
+| `character_references` | emplacement d'image : `kind` (portrait, front, profile, back, full_body, pose, proportions, outfit, expression, other), `outfit_id` / `expression_id` (contraintes CHECK : obligatoire pour outfit / expression, interdit sinon), `is_priority`, `current_version_id` (FK) |
+| `character_reference_versions` | (reference, version) unique ; `asset_version_id` → fichier de l'Asset Vault (aucune copie) ; `status` draft / validated / rejected |
+| `character_voices` | fournisseur, id de voix, vitesse, ton, prononciation, échantillon ; index unique partiel = **une seule voix principale** ; CHECK : voix clonée ⇒ consentement confirmé |
+| `seasons` | (project, number) unique |
+| `episodes` | (season, number) unique |
+| `episode_characters` | clé primaire (episode, character), rôle |
+
+Suppressions : `RESTRICT` partout sur le contenu (on archive). Seuls les liens (personnage↔projet, personnage↔épisode) peuvent être retirés, avec garde-fous.
+
 ## Tables prévues (phases suivantes)
-seasons, episodes, sequences, scenes, shots, characters, character_projects, character_outfits, character_expressions, character_voices, character_references, environments, environment_variants, asset_tags, collections, collection_items, shot_characters, shot_assets, prompts, prompt_versions, providers, provider_models, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
+sequences, scenes, shots, environments, environment_variants, asset_tags, collections, collection_items, shot_characters, shot_assets, prompts, prompt_versions, providers, provider_models, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 
 ## Commandes
 ```bash

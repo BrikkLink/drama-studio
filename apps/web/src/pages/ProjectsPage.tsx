@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { Archive, Plus } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { PageHeader } from "../components/PageHeader";
@@ -68,7 +68,7 @@ export function ProjectsPage() {
           {data.items.map((p) => (
             <li key={p.id} className="card flex flex-col justify-between gap-3">
               <div>
-                <h2 className="text-lg font-semibold">{p.name}</h2>
+                <Link to={`/projects/${p.id}`} className="text-lg font-semibold hover:text-brand-2"><h2>{p.name}</h2></Link>
                 {p.description && <p className="mt-1 line-clamp-3 text-sm text-muted">{p.description}</p>}
               </div>
               <div className="flex items-center justify-between text-sm text-muted">

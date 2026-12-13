@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 — 13/12/2026 — Phase 2a : Character Vault
+- Migration `0002_character_vault` : 11 tables (personnages, révisions, liens projets, tenues, expressions, références + versions, voix, saisons, épisodes, distribution)
+- Références visuelles versionnées liées à l'Asset Vault (aucune copie de fichier), statut brouillon / validée / rejetée, protection 409 contre l'écrasement d'une version validée
+- Voix : une seule principale, consentement obligatoire pour une voix clonée
+- Saisons / épisodes minimaux pour réutiliser un personnage dans plusieurs épisodes
+- Interface : liste des personnages, fiche à 7 onglets, sélecteur Asset Vault (import ou réutilisation), page projet avec saisons, épisodes et distribution
+- Dashboard : personnages et épisodes comptés réellement
+- 35 tests backend + test navigateur Character Vault
+
+## 0.2.0 — 13/12/2026 — Connexion et déploiement
+- Connexion par empreinte (passkeys WebAuthn), session d'1 an prolongée à l'usage
+- Code d'installation obligatoire pour créer le premier compte
+- Scripts de déploiement Ubuntu (Caddy HTTPS, mises à jour auto avec retour arrière, sauvegardes)
+
 ## 0.1.0 — 13/12/2026 — Phase 1 : Fondation
 - Monorepo pnpm + Turborepo, TypeScript strict
 - Base PostgreSQL (Drizzle) : users, sessions, user_settings, projects, assets, asset_versions, activity_logs

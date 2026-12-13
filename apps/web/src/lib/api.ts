@@ -8,16 +8,22 @@ async function handle<T>(res: Response): Promise<T> {
   return body as T;
 }
 
+const send = <T>(method: "POST" | "PATCH", url: string, data?: unknown) =>
+  fetch(url, {
+    method,
+    credentials: "same-origin",
+    headers: data === undefined ? {} : { "Content-Type": "application/json" },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  }).then((r) => handle<T>(r));
+
 export const api = {
   get: <T>(url: string) => fetch(url, { credentials: "same-origin" }).then((r) => handle<T>(r)),
-  post: <T>(url: string, data?: unknown) =>
-    fetch(url, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: data === undefined ? {} : { "Content-Type": "application/json" },
-      body: data === undefined ? undefined : JSON.stringify(data),
-    }).then((r) => handle<T>(r)),
+  post: <T>(url: string, data?: unknown) => send<T>("POST", url, data),
+  patch: <T>(url: string, data: unknown) => send<T>("PATCH", url, data),
 };
+
+export const fileUrl = (assetId: string, version: number) => `/api/assets/${assetId}/versions/${version}/file`;
+export const errorMessage = (e: unknown) => (e instanceof ApiError ? e.message : "Erreur inattendue");
 
 export interface UploadResult {
   duplicate: boolean;

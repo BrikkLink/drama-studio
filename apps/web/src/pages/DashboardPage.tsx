@@ -18,6 +18,25 @@ const ACTION_LABELS: Record<string, string> = {
   "auth.passkey_added": "Empreinte ajoutée",
   "auth.passkey_removed": "Empreinte retirée",
   "auth.setup_code_rejected": "Code d'installation refusé",
+  "character.create": "Personnage créé",
+  "character.update": "Fiche personnage modifiée",
+  "character.archive": "Personnage archivé",
+  "character.restore": "Personnage restauré",
+  "character.reference_create": "Référence visuelle ajoutée",
+  "character.reference_version": "Nouvelle version de référence",
+  "character.reference_validate": "Référence validée",
+  "character.reference_reject": "Version rejetée",
+  "character.reference_current": "Version de référence changée",
+  "character.reference_archive": "Référence archivée",
+  "character.outfit_create": "Tenue ajoutée",
+  "character.expression_create": "Expression ajoutée",
+  "character.voice_create": "Voix associée",
+  "character.project_link": "Personnage ajouté à un projet",
+  "character.project_unlink": "Personnage retiré d'un projet",
+  "season.create": "Saison créée",
+  "episode.create": "Épisode créé",
+  "episode.cast_add": "Personnage ajouté à un épisode",
+  "episode.cast_remove": "Personnage retiré d'un épisode",
 };
 
 function Stat({ label, value }: { label: string; value: string | number }) {
@@ -67,8 +86,8 @@ export function DashboardPage() {
 
       <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Action to="/projects?new=1" label="Nouveau projet" icon={FolderPlus} />
+        <Action to="/characters?new=1" label="Nouveau personnage" icon={UserPlus} />
         <Action to="/assets" label="Importer des médias" icon={Upload} />
-        <Action to="/characters" label="Nouveau personnage" icon={UserPlus} phase={2} />
         <Action to="/storyboard" label="Nouvelle scène" icon={Clapperboard} phase={3} />
       </section>
 
@@ -76,11 +95,11 @@ export function DashboardPage() {
 
       <section className="mb-6 grid auto-rows-fr grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Projets" value={isLoading ? "…" : (data?.projects ?? 0)} />
+        <Stat label="Personnages" value={isLoading ? "…" : (data?.characters ?? 0)} />
+        <Stat label="Épisodes" value={isLoading ? "…" : (data?.episodes ?? 0)} />
         <Stat label="Ressources" value={isLoading ? "…" : (data?.assets ?? 0)} />
         <Stat label="Stockage utilisé" value={isLoading ? "…" : formatBytes(data?.storageBytes ?? 0)} />
-        <Pending label="Épisodes" phase={3} />
-        <Pending label="Productions" phase={6} />
-        <Pending label="Générations en attente" phase={6} />
+        <Pending label="Productions et générations" phase={6} />
         <Pending label="Coûts (estimé / réel)" phase={4} />
         <div className="card flex h-full flex-col justify-between">
           <span className="text-sm text-muted">Worker média</span>
