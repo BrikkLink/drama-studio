@@ -34,6 +34,10 @@ export interface ProviderManifest {
   /** true = adaptateur de test : ne contacte personne, ne génère rien de réel, ne coûte rien. */
   simulated: boolean;
   models: ModelSpec[];
+  /** Le fournisseur reconnaît une clé d'idempotence : une même clé ne lance jamais deux exécutions. */
+  supportsIdempotency: boolean;
+  /** Le fournisseur sait annuler une tâche en cours. */
+  supportsCancel: boolean;
   /** Documentation officielle vérifiée, et date de vérification (ISO). */
   docsUrl: string | null;
   verifiedAt: string | null;
@@ -44,7 +48,8 @@ export interface Credential { apiKey: string }
 
 export type ProviderErrorCode =
   | "timeout" | "network" | "provider_5xx" | "rate_limited" | "quota_exhausted" | "insufficient_credits"
-  | "auth_invalid" | "content_refused" | "invalid_params" | "result_download_failed" | "unknown";
+  | "auth_invalid" | "content_refused" | "invalid_params" | "result_download_failed"
+  | "incomplete_result" | "invalid_result" | "unknown";
 
 /** Erreur normalisée. Le message est un texte fixe du studio, jamais le message brut du fournisseur. */
 export interface ProviderError {
@@ -88,5 +93,7 @@ export interface GenerationProvider {
   estimate(input: GenerationInput): CostEstimate | null;
   submit(cred: Credential, input: GenerationInput, idempotencyKey: string): Promise<SubmitResult>;
   poll(cred: Credential, remoteJobId: string): Promise<PollResult>;
+  /** Annulation au mieux (si supportsCancel). */
+  cancel?(cred: Credential, remoteJobId: string): Promise<void>;
   classifyError(err: unknown): ProviderError;
 }

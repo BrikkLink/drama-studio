@@ -12,10 +12,12 @@ const MESSAGES: Record<ProviderErrorCode, string> = {
   content_refused: "Demande refusée par le fournisseur",
   invalid_params: "Paramètres non acceptés par ce modèle",
   result_download_failed: "Téléchargement du résultat impossible",
+  incomplete_result: "Réponse du fournisseur incomplète (aucun fichier)",
+  invalid_result: "Fichier reçu illisible ou d'un autre type que prévu",
   unknown: "Erreur inconnue du fournisseur",
 };
 
-const RETRYABLE: ReadonlySet<ProviderErrorCode> = new Set(["timeout", "network", "provider_5xx", "rate_limited", "result_download_failed"]);
+const RETRYABLE: ReadonlySet<ProviderErrorCode> = new Set(["timeout", "network", "provider_5xx", "rate_limited", "result_download_failed", "incomplete_result", "invalid_result"]);
 
 export function providerError(code: ProviderErrorCode, retryAfterSec?: number): ProviderError {
   return { code, retryable: RETRYABLE.has(code), message: MESSAGES[code], ...(retryAfterSec ? { retryAfterSec } : {}) };

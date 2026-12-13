@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 — 13/12/2026 — Phase 4.3 : moteur de génération (fournisseurs simulés uniquement)
+- Migration `0006_generation_engine` (ajouts seuls) : 7 tables, transitions d'état imposées et historique écrit par la base, historique et coûts en ajout seul
+- File dans PostgreSQL (baux, `SKIP LOCKED`, garde de bail) au lieu de Redis/BullMQ — écart justifié dans ARCHITECTURE.md
+- Idempotence : clé par lancement, clé de soumission enregistrée avant l'envoi, renvoi de la même clé après réponse perdue ; un seul coût réel par demande
+- Erreurs temporaires / définitives, délais progressifs, tâches bloquées, échéance, annulation (y compris chez le fournisseur), relance
+- Budgets compte / projet / épisode, mois / total, réel / simulé ; blocage, revérification, dépassement confirmé et tracé
+- Fournisseurs simulés enrichis : pannes à la demande, vrais fichiers PNG / WAV / MP4, état persistant, compteurs d'exécutions
+- Interface (même application téléphone + PC) : lancement depuis l'Aperçu, Production Room (file, détail, historique, résultat, annuler, relancer), coûts et budgets dans les Réglages
+- Tests : `generations.test.ts` (43), `restart.test.ts` (4, vrais redémarrages), isolation étendue (11 routes, 16 attaques), `generations.py`
+- Modifications du fonctionnement existant (justifiées) : limite globale de requêtes configurable (`RATE_LIMIT_PER_MIN`, défaut 300 inchangé) ; le fournisseur simulé annonce désormais un coût **simulé** (0,04 €/image au lieu de 0) pour exercer les budgets ; contrat fournisseur : `supportsIdempotency`, `supportsCancel`, `cancel?`, 2 codes d'erreur ; section « Production Room » activée
+
 ## 0.6.0 — 13/12/2026 — Phase 4.2 : Prompt Factory
 - Migration `0005_prompt_factory` (ajouts seuls) : `prompt_templates`, `prompt_template_versions`, type `prompt_category` ; clé composée de la version en usage, catégorie ↔ type imposé en base
 - Moteur partagé serveur / écran : `{{ variable }}`, 38 variables de fiches + saisies libres, valeurs par défaut, facultatives, rendu en une passe (sans injection)

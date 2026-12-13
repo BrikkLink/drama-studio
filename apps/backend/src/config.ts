@@ -24,7 +24,24 @@ const schema = z.object({
   CREDENTIALS_ACTIVE_KEY: z.string().regex(/^v[0-9]{1,4}$/).optional(),
   /** Adaptateurs simulés (aucun appel externe). Par défaut : activés hors production, désactivés en production. */
   ENABLE_SIMULATED_PROVIDERS: z.enum(["true", "false"]).optional(),
-});
+  /** Dossier où le fournisseur simulé garde son état (pour survivre au redémarrage du studio). Tests et démo. */
+  SIMULATED_PROVIDER_STATE_DIR: z.string().min(1).optional(),
+  // ---- moteur de génération (phase 4.3)
+  GENERATION_WORKER: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+  GENERATION_LEASE_MS: z.coerce.number().int().min(200).default(120_000),
+  GENERATION_POLL_MS: z.coerce.number().int().min(50).default(3_000),
+  GENERATION_TICK_MS: z.coerce.number().int().min(20).default(1_000),
+  GENERATION_BACKOFF_MS: z.string().regex(/^\d+(,\d+)*$/).default("30000,120000,600000")
+    .transform((s) => s.split(",").map(Number)),
+  GENERATION_SUBMIT_TIMEOUT_MS: z.coerce.number().int().min(50).default(90_000),
+  GENERATION_ATTEMPT_TIMEOUT_MS: z.coerce.number().int().min(100).default(15 * 60_000),
+  GENERATION_DEADLINE_MS: z.coerce.number().int().min(1000).default(2 * 3600_000),
+  GENERATION_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
+  /** Limite globale de requêtes par minute et par client (inchangée : 300). */
+  RATE_LIMIT_PER_MIN: z.coerce.number().int().min(10).default(300),
+  /** Lancements de génération par minute et par client (protection contre les rafales). */
+  GENERATION_RATE_LIMIT_PER_MIN: z.coerce.number().int().min(1).default(30),
+}).refine((c) => c.GENERATION_LEASE_MS > c.GENERATION_SUBMIT_TIMEOUT_MS, { path: ["GENERATION_LEASE_MS"], message: "doit dépasser GENERATION_SUBMIT_TIMEOUT_MS" });
 
 export type AppConfig = Omit<z.infer<typeof schema>, "RP_ID" | "ENABLE_SIMULATED_PROVIDERS"> & {
   RP_ID: string; isProd: boolean; simulatedProviders: boolean;

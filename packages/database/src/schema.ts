@@ -2,7 +2,7 @@
 // Les tables des phases suivantes arrivent par migrations successives.
 import { sql } from "drizzle-orm";
 import {
-  type AnyPgColumn, type PgTableExtraConfigValue, bigint, boolean, char, check, customType, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid,
+  type AnyPgColumn, type PgTableExtraConfigValue, bigint, boolean, char, check, customType, numeric, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -50,7 +50,11 @@ export const projects = pgTable("projects", {
   archivedAt: ts("archived_at"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [index("projects_owner_idx").on(t.ownerId, t.archivedAt)]);
+}, (t) => [
+  index("projects_owner_idx").on(t.ownerId, t.archivedAt),
+  // Phase 4.3 (ajout seul) : cible des clés composées « même propriétaire » (générations, budgets, coûts).
+  uniqueIndex("projects_id_owner_uq").on(t.id, t.ownerId),
+]);
 
 /** Ressource logique. Les fichiers sont dans asset_versions (immuables). */
 export const assets = pgTable("assets", {
@@ -625,6 +629,8 @@ export const promptTemplates = pgTable("prompt_templates", {
   updatedAt: updatedAt(),
 }, (t): PgTableExtraConfigValue[] => [
   index("prompt_templates_owner_idx").on(t.ownerId, t.archivedAt, t.updatedAt),
+  // Phase 4.3 (ajout seul) : une génération ne peut viser que le modèle de prompt de son propriétaire.
+  uniqueIndex("prompt_templates_id_owner_uq").on(t.id, t.ownerId),
   foreignKey({ name: "prompt_templates_current_same_template_fk", columns: [t.currentVersionId, t.id], foreignColumns: [promptTemplateVersions.id, promptTemplateVersions.templateId] }).onDelete("restrict"),
   check("prompt_templates_name_len", sql`char_length(${t.name}) between 1 and 200`),
   // La catégorie doit correspondre au type de sortie (même règle que dans @drama/shared).
@@ -655,4 +661,196 @@ export const promptTemplateVersions = pgTable("prompt_template_versions", {
   check("prompt_template_versions_body_len", sql`char_length(${t.body}) between 1 and 20000`),
   check("prompt_template_versions_json_shapes", sql`jsonb_typeof(${t.variables}) = 'array' and jsonb_typeof(${t.params}) = 'object' and jsonb_typeof(${t.compatibleModels}) = 'array'`),
   check("prompt_template_versions_validated_at", sql`(${t.status} = 'validated') = (${t.validatedAt} is not null)`),
+]);
+
+// ---------- Phase 4.3 : moteur de génération (file, tentatives, historique, résultats, coûts, budgets) ----------
+// File stockée dans PostgreSQL : état, résultat et coût d'une génération changent dans UNE transaction
+// (aucune double exécution ni double facturation après un redémarrage). Voir ARCHITECTURE.md.
+
+export const generationStatus = pgEnum("generation_status", ["queued", "preparing", "running", "succeeded", "failed", "cancelled"]);
+export const attemptStatus = pgEnum("generation_attempt_status", ["submitting", "running", "succeeded", "failed", "abandoned"]);
+export const costType = pgEnum("cost_type", ["estimated", "actual"]);
+export const costNature = pgEnum("cost_nature", ["real", "simulated"]);
+export const budgetScope = pgEnum("budget_scope", ["user", "project", "episode"]);
+export const budgetPeriod = pgEnum("budget_period", ["month", "total"]);
+const money = (name: string) => numeric(name, { precision: 14, scale: 6 });
+
+/** Une demande de génération. Le prompt rendu est figé à la création. */
+export const generationRequests = pgTable("generation_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  projectId: uuid("project_id"),
+  episodeId: uuid("episode_id").references(() => episodes.id, { onDelete: "restrict" }),
+  sceneId: uuid("scene_id").references(() => scenes.id, { onDelete: "restrict" }),
+  templateId: uuid("template_id").notNull(),
+  templateVersionId: uuid("template_version_id").notNull(),
+  adapterId: text("adapter_id").notNull(),
+  modelId: text("model_id").notNull(),
+  kind: generationKind("kind").notNull(),
+  renderedPrompt: text("rendered_prompt").notNull(),
+  params: jsonb("params").notNull().default({}),
+  /** Identifiants du contexte (personnage, décor, scène…) tels que vérifiés à la création. */
+  context: jsonb("context").notNull().default({}),
+  /** Versions de fichiers (asset_versions) envoyées comme images de référence. */
+  referenceAssetVersionIds: jsonb("reference_asset_version_ids").notNull().default([]),
+  costNature: costNature("cost_nature").notNull(),
+  idempotencyKey: text("idempotency_key").notNull(),
+  requestHash: char("request_hash", { length: 64 }).notNull(),
+  status: generationStatus("status").notNull().default("queued"),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  maxAttempts: integer("max_attempts").notNull().default(3),
+  manualRetries: integer("manual_retries").notNull().default(0),
+  nextRunAt: ts("next_run_at").notNull().defaultNow(),
+  /** Bail du travailleur qui traite la demande ; expiré = demande reprise par un autre. */
+  leaseOwner: text("lease_owner"),
+  leaseExpiresAt: ts("lease_expires_at"),
+  deadlineAt: ts("deadline_at").notNull(),
+  cancelRequestedAt: ts("cancel_requested_at"),
+  lastErrorCode: text("last_error_code"),
+  lastErrorMessage: text("last_error_message"),
+  budgetOverride: boolean("budget_override").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  startedAt: ts("started_at"),
+  finishedAt: ts("finished_at"),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("generation_requests_idem_uq").on(t.ownerId, t.idempotencyKey),
+  uniqueIndex("generation_requests_id_owner_uq").on(t.id, t.ownerId),
+  index("generation_requests_queue_idx").on(t.status, t.nextRunAt),
+  index("generation_requests_owner_idx").on(t.ownerId, t.createdAt),
+  foreignKey({ name: "generation_requests_project_same_owner_fk", columns: [t.projectId, t.ownerId], foreignColumns: [projects.id, projects.ownerId] }).onDelete("restrict"),
+  foreignKey({ name: "generation_requests_template_same_owner_fk", columns: [t.templateId, t.ownerId], foreignColumns: [promptTemplates.id, promptTemplates.ownerId] }).onDelete("restrict"),
+  foreignKey({ name: "generation_requests_version_same_template_fk", columns: [t.templateVersionId, t.templateId], foreignColumns: [promptTemplateVersions.id, promptTemplateVersions.templateId] }).onDelete("restrict"),
+  check("generation_requests_terminal_finished", sql`(${t.status} in ('succeeded','failed','cancelled')) = (${t.finishedAt} is not null)`),
+  check("generation_requests_lease_pair", sql`(${t.leaseOwner} is null) = (${t.leaseExpiresAt} is null)`),
+  check("generation_requests_failed_has_code", sql`${t.status} <> 'failed' or ${t.lastErrorCode} is not null`),
+  check("generation_requests_attempts", sql`${t.attemptCount} between 0 and 50 and ${t.maxAttempts} between 1 and 10 and ${t.manualRetries} between 0 and 20`),
+  check("generation_requests_idem_format", sql`char_length(${t.idempotencyKey}) between 8 and 128`),
+  check("generation_requests_prompt_len", sql`char_length(${t.renderedPrompt}) between 1 and 20000`),
+]);
+
+/** Chaque essai chez le fournisseur. La clé de soumission est enregistrée AVANT l'appel (reprise sans double soumission). */
+export const generationAttempts = pgTable("generation_attempts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  requestId: uuid("request_id").notNull().references(() => generationRequests.id, { onDelete: "restrict" }),
+  attemptNo: integer("attempt_no").notNull(),
+  status: attemptStatus("status").notNull().default("submitting"),
+  submitKey: text("submit_key").notNull(),
+  remoteJobId: text("remote_job_id"),
+  /** Nombre d'envois avec CETTE clé (réponse perdue → on redemande avec la même clé, sans nouvelle exécution). */
+  submitTries: integer("submit_tries").notNull().default(0),
+  workerId: text("worker_id").notNull(),
+  startedAt: ts("started_at").notNull().defaultNow(),
+  submittedAt: ts("submitted_at"),
+  finishedAt: ts("finished_at"),
+  errorCode: text("error_code"),
+  errorMessage: text("error_message"),
+  retryable: boolean("retryable"),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("generation_attempts_no_uq").on(t.requestId, t.attemptNo),
+  uniqueIndex("generation_attempts_id_request_uq").on(t.id, t.requestId),
+  uniqueIndex("generation_attempts_submit_key_uq").on(t.submitKey),
+  check("generation_attempts_no_pos", sql`${t.attemptNo} > 0`),
+  check("generation_attempts_finished", sql`(${t.status} in ('succeeded','failed','abandoned')) = (${t.finishedAt} is not null)`),
+  check("generation_attempts_failed_code", sql`${t.status} not in ('failed','abandoned') or ${t.errorCode} is not null`),
+]);
+
+/** Historique des changements d'état : écrit par un déclencheur PostgreSQL, jamais modifiable ni supprimable. */
+export const generationEvents = pgTable("generation_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  requestId: uuid("request_id").notNull().references(() => generationRequests.id, { onDelete: "restrict" }),
+  fromStatus: generationStatus("from_status"),
+  toStatus: generationStatus("to_status").notNull(),
+  attemptNo: integer("attempt_no"),
+  actor: text("actor").notNull(),
+  reason: text("reason"),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().default(sql`clock_timestamp()`),
+}, (t) => [index("generation_events_request_idx").on(t.requestId, t.createdAt)]);
+
+/** Fichiers obtenus, rangés dans l'Asset Vault. Un seul résultat par position : aucun doublon après une reprise. */
+export const generationResults = pgTable("generation_results", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  requestId: uuid("request_id").notNull(),
+  attemptId: uuid("attempt_id").notNull(),
+  position: integer("position").notNull(),
+  assetId: uuid("asset_id").notNull().references(() => assets.id, { onDelete: "restrict" }),
+  assetVersionId: uuid("asset_version_id").notNull().references(() => assetVersions.id, { onDelete: "restrict" }),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("generation_results_position_uq").on(t.requestId, t.position),
+  foreignKey({ name: "generation_results_attempt_same_request_fk", columns: [t.attemptId, t.requestId], foreignColumns: [generationAttempts.id, generationAttempts.requestId] }).onDelete("restrict"),
+  check("generation_results_position_pos", sql`${t.position} >= 0`),
+]);
+
+/**
+ * Journal des coûts : non modifiable (déclencheur). Estimé à la création, réel à la fin d'un essai.
+ * « nature » sépare le réel du simulé : un coût simulé n'est jamais additionné à une dépense réelle.
+ * amount null = prix non communiqué (jamais inventé).
+ */
+export const costRecords = pgTable("cost_records", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull(),
+  requestId: uuid("request_id").notNull(),
+  attemptId: uuid("attempt_id"),
+  projectId: uuid("project_id"),
+  episodeId: uuid("episode_id").references(() => episodes.id, { onDelete: "restrict" }),
+  adapterId: text("adapter_id").notNull(),
+  modelId: text("model_id").notNull(),
+  type: costType("type").notNull(),
+  nature: costNature("nature").notNull(),
+  amount: money("amount"),
+  currency: char("currency", { length: 3 }).notNull().default("EUR"),
+  unit: text("unit"),
+  quantity: numeric("quantity", { precision: 14, scale: 4 }),
+  source: text("source").notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  foreignKey({ name: "cost_records_request_same_owner_fk", columns: [t.requestId, t.ownerId], foreignColumns: [generationRequests.id, generationRequests.ownerId] }).onDelete("restrict"),
+  foreignKey({ name: "cost_records_attempt_same_request_fk", columns: [t.attemptId, t.requestId], foreignColumns: [generationAttempts.id, generationAttempts.requestId] }).onDelete("restrict"),
+  foreignKey({ name: "cost_records_project_same_owner_fk", columns: [t.projectId, t.ownerId], foreignColumns: [projects.id, projects.ownerId] }).onDelete("restrict"),
+  uniqueIndex("cost_records_one_estimate").on(t.requestId).where(sql`${t.type} = 'estimated'`),
+  uniqueIndex("cost_records_one_actual_per_attempt").on(t.attemptId).where(sql`${t.type} = 'actual'`),
+  index("cost_records_owner_idx").on(t.ownerId, t.nature, t.createdAt),
+  check("cost_records_amount_pos", sql`${t.amount} is null or ${t.amount} >= 0`),
+  check("cost_records_actual_has_attempt", sql`(${t.type} = 'actual') = (${t.attemptId} is not null)`),
+  check("cost_records_source", sql`${t.source} in ('published','reported','unknown')`),
+]);
+
+/** Plafonds de dépense. Un budget « real » ne compte que les coûts réels ; « simulated » que les simulés. */
+export const budgets = pgTable("budgets", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  scope: budgetScope("scope").notNull(),
+  projectId: uuid("project_id"),
+  episodeId: uuid("episode_id").references(() => episodes.id, { onDelete: "restrict" }),
+  period: budgetPeriod("period").notNull(),
+  nature: costNature("nature").notNull(),
+  limitAmount: money("limit_amount").notNull(),
+  currency: char("currency", { length: 3 }).notNull().default("EUR"),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  foreignKey({ name: "budgets_project_same_owner_fk", columns: [t.projectId, t.ownerId], foreignColumns: [projects.id, projects.ownerId] }).onDelete("restrict"),
+  uniqueIndex("budgets_one_active").on(t.ownerId, t.scope, sql`coalesce(${t.projectId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+    sql`coalesce(${t.episodeId}, '00000000-0000-0000-0000-000000000000'::uuid)`, t.period, t.nature).where(sql`${t.archivedAt} is null`),
+  check("budgets_scope_target", sql`(${t.scope} = 'user' and ${t.projectId} is null and ${t.episodeId} is null)
+    or (${t.scope} = 'project' and ${t.projectId} is not null and ${t.episodeId} is null)
+    or (${t.scope} = 'episode' and ${t.episodeId} is not null and ${t.projectId} is null)`),
+  check("budgets_limit_pos", sql`${t.limitAmount} > 0`),
+]);
+
+/** Dépassement de budget accepté explicitement par l'utilisateur (trace). */
+export const budgetOverrides = pgTable("budget_overrides", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull(),
+  requestId: uuid("request_id").notNull(),
+  budgetId: uuid("budget_id").notNull().references(() => budgets.id, { onDelete: "restrict" }),
+  limitAmount: money("limit_amount").notNull(),
+  projectedAmount: money("projected_amount"),
+  reason: text("reason").notNull(),
+  confirmedAt: createdAt(),
+}, (t) => [
+  foreignKey({ name: "budget_overrides_request_same_owner_fk", columns: [t.requestId, t.ownerId], foreignColumns: [generationRequests.id, generationRequests.ownerId] }).onDelete("restrict"),
+  uniqueIndex("budget_overrides_uq").on(t.requestId, t.budgetId),
 ]);

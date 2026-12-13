@@ -37,7 +37,8 @@ async function fingerprints(names: string[]) {
   return out;
 }
 
-const NEW_TABLES = ["prompt_template_versions", "prompt_templates", "provider_accounts", "provider_credentials", "provider_models"];
+const NEW_TABLES = ["budget_overrides", "budgets", "cost_records", "generation_attempts", "generation_events", "generation_requests", "generation_results",
+  "prompt_template_versions", "prompt_templates", "provider_accounts", "provider_credentials", "provider_models"].sort();
 
 describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
   let before: Awaited<ReturnType<typeof fingerprints>>;
@@ -99,7 +100,7 @@ describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
     const dir = await mkdtemp(path.join(tmpdir(), "drama-mig-st-"));
     tmpDirs.push(dir);
     const app = await buildApp(loadConfig({
-      NODE_ENV: "test", DATABASE_URL: DB_URL, STORAGE_DIR: dir, WEB_ORIGIN: "http://localhost:5173", CREDENTIALS_KEYRING: TEST_KEYRING,
+      NODE_ENV: "test", DATABASE_URL: DB_URL, STORAGE_DIR: dir, WEB_ORIGIN: "http://localhost:5173", CREDENTIALS_KEYRING: TEST_KEYRING, GENERATION_WORKER: "false",
     }), db, { logger: false });
     const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "ancien@example.com", password: "un-mot-de-passe-solide" } });
     expect(login.statusCode).toBe(200);

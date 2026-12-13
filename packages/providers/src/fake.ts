@@ -1,22 +1,32 @@
 /**
- * Faux adaptateur (« simulé ») : sert aux tests et à la démonstration du Provider Hub.
- * Il ne contacte AUCUN service, ne génère rien de réel et ne coûte rien.
- * Il n'est jamais activé en production (voir createRegistry).
+ * Fournisseur SIMULÉ : sert aux tests et à la démonstration. Il ne contacte AUCUN service, ne génère rien de réel,
+ * ne consomme aucun crédit. Jamais activé en production (voir createRegistry).
  *
- * Comportement piloté par la clé (vérification de connexion) :
- *   fake_ok…       → connexion acceptée
- *   fake_invalid…  → auth_invalid      fake_quota… → quota_exhausted      fake_down… → provider_5xx
- *   fake_throw…    → lève une erreur dont le message CONTIENT la clé (simule un SDK qui fuit, pour tester le masquage)
- *   autre chose    → auth_invalid (comme un vrai fournisseur qui ne reconnaît pas la clé)
- * Comportement piloté par le prompt (génération) : « [[fail:<code>]] » fait échouer, « [[async]] » rend une tâche à interroger.
+ * Il se comporte comme un fournisseur EXTERNE : son état (tâches, exécutions) vit hors du moteur du studio —
+ * en mémoire partagée par identifiant de fournisseur, ou dans un fichier (`stateFile`) pour survivre au
+ * redémarrage du processus du studio. Il honore la clé d'idempotence et COMPTE les exécutions : c'est ce qui
+ * permet de prouver qu'une reprise ne relance jamais une génération déjà lancée.
+ *
+ * Clé API (vérification et appels) :
+ *   fake_ok…      acceptée        fake_quota…  quota_exhausted     fake_down…  provider_5xx
+ *   fake_throw…   lève une erreur dont le message CONTIENT la clé (SDK bavard)
+ *   autre chose   auth_invalid
+ * Prompt (scénarios) :
+ *   [[fail:<code>]]       échoue toujours              [[fail:<code>:N]]  échoue les N premières exécutions de ce prompt
+ *   [[polls:N]]           tâche asynchrone, N interrogations « en cours » avant la fin (défaut : 2)
+ *   [[hang]]              ne se termine jamais (tâche bloquée)     [[slow:MS]]  la soumission répond après MS ms
+ *   [[incomplete]]        terminé sans aucun fichier               [[corrupt]]  fichier illisible
+ *   [[poll_fail:<code>]]  l'interrogation échoue                   [[cost:X]]   coût réel rapporté X (au lieu de l'estimation)
+ *   [[async]]             force l'asynchrone sur un modèle synchrone
+ * Prix simulés (marqués « simulé », jamais des dépenses réelles) : 0,04 €/image, 0,05 €/s de vidéo, 0,03 €/1 000 caractères.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { providerError } from "./errors.js";
-import type { Credential, GenerationInput, GenerationKind, GenerationProvider, HealthStatus, PollResult, ProviderErrorCode, ResultFile, SubmitResult } from "./types.js";
-
-// PNG 1×1 transparent : seul « résultat » que ce faux adaptateur sait produire.
-const PNG_1X1 = Uint8Array.from(Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==", "base64"));
+import { simulatedMp4, simulatedPng, simulatedWav } from "./simmedia.js";
+import type {
+  Credential, GenerationInput, GenerationKind, GenerationProvider, HealthStatus, ModelSpec, PollResult, ProviderErrorCode, ResultFile, SubmitResult,
+} from "./types.js";
 
 class SimulatedError extends Error { constructor(public code: ProviderErrorCode) { super(code); } }
 
@@ -28,52 +38,152 @@ function keyBehaviour(apiKey: string): HealthStatus {
   return { ok: false, error: providerError("auth_invalid") };
 }
 
-export function createFakeProvider(opts: { id: string; label: string; kinds: GenerationKind[] }): GenerationProvider {
-  const jobs = new Map<string, { files: ResultFile[]; polls: number }>();
-  const models = opts.kinds.flatMap((kind) => [
+// ------------------------------------------------------------------ état « côté fournisseur »
+
+interface SimJob {
+  key: string; remoteJobId: string; modelId: string; kind: GenerationKind;
+  executions: number; submitCalls: number; pollsDone: number; pollsNeeded: number | null; // null = bloquée
+  outcome: "done" | "failed"; failCode?: ProviderErrorCode; pollFail?: ProviderErrorCode;
+  incomplete: boolean; corrupt: boolean; cost: number | null; cancelled: boolean; async: boolean;
+}
+interface SimState { jobs: Record<string, SimJob>; failCounters: Record<string, number> }
+
+interface SimStore { read(): SimState; write(s: SimState): void }
+const memory = new Map<string, SimState>();
+function memoryStore(id: string): SimStore {
+  return { read: () => memory.get(id) ?? { jobs: {}, failCounters: {} }, write: (s) => { memory.set(id, s); } };
+}
+function fileStore(file: string): SimStore {
+  return {
+    read: () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as SimState : { jobs: {}, failCounters: {} }),
+    write: (s) => { const tmp = `${file}.${process.pid}.tmp`; writeFileSync(tmp, JSON.stringify(s)); renameSync(tmp, file); },
+  };
+}
+
+/** Statistiques « vues par le fournisseur » : sert aux tests (aucune double exécution). */
+export function simulatedProviderStats(id: string, stateFile?: string) {
+  const s = (stateFile ? fileStore(stateFile) : memoryStore(id)).read();
+  const jobs = Object.values(s.jobs);
+  return {
+    jobs: jobs.length,
+    executions: jobs.reduce((n, j) => n + j.executions, 0),
+    submitCalls: jobs.reduce((n, j) => n + j.submitCalls, 0),
+    cancelled: jobs.filter((j) => j.cancelled).length,
+    byKey: Object.fromEntries(jobs.map((j) => [j.key, { executions: j.executions, submitCalls: j.submitCalls, cancelled: j.cancelled }])),
+  };
+}
+export function resetSimulatedProvider(id: string) { memory.delete(id); }
+
+const marker = (prompt: string, name: string) => new RegExp(`\\[\\[${name}(?::([^\\]]+))?\\]\\]`).exec(prompt);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ------------------------------------------------------------------ fournisseur
+
+export function createFakeProvider(opts: { id: string; label: string; kinds: GenerationKind[]; stateFile?: string }): GenerationProvider {
+  const store = opts.stateFile ? fileStore(opts.stateFile) : memoryStore(opts.id);
+  const price = { image: { unit: "image" as const, amount: 0.04 }, video: { unit: "second" as const, amount: 0.05 }, voice: { unit: "1k_chars" as const, amount: 0.03 } };
+  const models: ModelSpec[] = opts.kinds.flatMap((kind) => [
     { id: `${kind}-free`, label: `Simulé ${kind} (gratuit)`, kind, async: kind !== "image",
       inputs: { text: true, imageRefs: kind === "voice" ? 0 : 2, audio: false },
       outputs: { formats: [kind === "image" ? "png" : kind === "video" ? "mp4" : "wav"], aspectRatios: kind === "voice" ? undefined : ["9:16", "16:9", "1:1"] },
-      pricing: { currency: "EUR" as const, unit: kind === "image" ? "image" as const : kind === "video" ? "second" as const : "1k_chars" as const, amount: 0, source: "simulé" } },
+      pricing: { currency: "EUR" as const, ...price[kind], source: "simulé" } },
     { id: `${kind}-unpriced`, label: `Simulé ${kind} (prix non communiqué)`, kind, async: true,
-      inputs: { text: true, imageRefs: 0, audio: false }, outputs: { formats: ["bin"] }, pricing: null },
+      inputs: { text: true, imageRefs: 0, audio: false }, outputs: { formats: [kind === "image" ? "png" : kind === "video" ? "mp4" : "wav"] }, pricing: null },
   ]);
 
+  const quantityOf = (m: ModelSpec, input: GenerationInput) => {
+    if (m.kind === "video") { const d = Number(input.params?.duration_sec ?? 5); return Number.isFinite(d) && d > 0 ? d : 5; }
+    if (m.kind === "voice") return Math.max(1, Math.ceil(input.prompt.length / 1000));
+    return 1;
+  };
+  const filesOf = (job: SimJob): ResultFile[] => {
+    if (job.incomplete) return [];
+    if (job.corrupt) return [{ mime: job.kind === "image" ? "image/png" : job.kind === "video" ? "video/mp4" : "audio/wav", bytes: Uint8Array.from(Buffer.from("ceci n'est pas un fichier média")) }];
+    if (job.kind === "image") return [{ mime: "image/png", bytes: simulatedPng(job.key) }];
+    if (job.kind === "video") return [{ mime: "video/mp4", bytes: simulatedMp4(job.key) }];
+    return [{ mime: "audio/wav", bytes: simulatedWav(job.key) }];
+  };
+  const reply = (job: SimJob): SubmitResult => {
+    if (job.outcome === "failed") return { state: "failed", error: providerError(job.failCode!, job.failCode === "rate_limited" ? 1 : undefined) };
+    if (job.async) return { state: "queued", remoteJobId: job.remoteJobId };
+    return { state: "done", files: filesOf(job), ...(job.cost !== null ? { cost: { currency: "EUR", amount: job.cost } } : {}) };
+  };
+
   const provider: GenerationProvider = {
-    manifest: { id: opts.id, label: opts.label, kinds: opts.kinds, auth: "api_key", simulated: true, models, docsUrl: null, verifiedAt: null },
+    manifest: {
+      id: opts.id, label: opts.label, kinds: opts.kinds, auth: "api_key", simulated: true, models,
+      supportsIdempotency: true, supportsCancel: true, docsUrl: null, verifiedAt: null,
+    },
 
     async checkConnection(cred: Credential) { return keyBehaviour(cred.apiKey); },
 
     estimate(input: GenerationInput) {
       const m = models.find((x) => x.id === input.modelId);
       if (!m?.pricing) return null;
-      return { currency: m.pricing.currency, amount: 0, unit: m.pricing.unit, quantity: 1 };
+      const quantity = quantityOf(m, input);
+      return { currency: m.pricing.currency, amount: Math.round(m.pricing.amount * quantity * 1e6) / 1e6, unit: m.pricing.unit, quantity };
     },
 
-    async submit(cred: Credential, input: GenerationInput): Promise<SubmitResult> {
+    async submit(cred: Credential, input: GenerationInput, idempotencyKey: string): Promise<SubmitResult> {
       const health = keyBehaviour(cred.apiKey);
       if (!health.ok) return { state: "failed", error: health.error };
-      const fail = /\[\[fail:([a-z_0-9]+)\]\]/.exec(input.prompt)?.[1] as ProviderErrorCode | undefined;
-      if (fail) return { state: "failed", error: providerError(fail) };
       const m = models.find((x) => x.id === input.modelId);
       if (!m) return { state: "failed", error: providerError("invalid_params") };
-      const files = [{ mime: "image/png", bytes: PNG_1X1 }];
-      if (m.async || input.prompt.includes("[[async]]")) {
-        const id = `sim-${randomUUID()}`;
-        jobs.set(id, { files, polls: 0 });
-        return { state: "queued", remoteJobId: id };
+
+      const state = store.read();
+      const existing = state.jobs[idempotencyKey];
+      if (existing) {                                  // même clé : AUCUNE nouvelle exécution
+        existing.submitCalls += 1;
+        store.write(state);
+        return reply(existing);
       }
-      return { state: "done", files, cost: { currency: "EUR", amount: 0 } };
+      const p = input.prompt;
+      const promptHash = createHash("sha256").update(`${m.id}|${p}`).digest("hex");
+      const fail = marker(p, "fail");
+      let failCode: ProviderErrorCode | undefined;
+      if (fail?.[1]) {
+        const [code, n] = fail[1].split(":") as [ProviderErrorCode, string | undefined];
+        const used = state.failCounters[promptHash] ?? 0;
+        if (n === undefined || used < Number(n)) { failCode = code; state.failCounters[promptHash] = used + 1; }
+      }
+      const polls = marker(p, "polls");
+      const hang = Boolean(marker(p, "hang"));
+      const isAsync = m.async || Boolean(marker(p, "async")) || Boolean(polls) || hang;
+      const est = provider.estimate(input);
+      const costMark = marker(p, "cost");
+      const job: SimJob = {
+        key: idempotencyKey, remoteJobId: `sim-${randomUUID()}`, modelId: m.id, kind: m.kind,
+        executions: 1, submitCalls: 1, pollsDone: 0, pollsNeeded: hang ? null : Number(polls?.[1] ?? 2),
+        outcome: failCode ? "failed" : "done", failCode, pollFail: marker(p, "poll_fail")?.[1] as ProviderErrorCode | undefined,
+        incomplete: Boolean(marker(p, "incomplete")), corrupt: Boolean(marker(p, "corrupt")),
+        cost: costMark?.[1] !== undefined ? Number(costMark[1]) : (est?.amount ?? null), cancelled: false, async: isAsync && !failCode,
+      };
+      state.jobs[idempotencyKey] = job;
+      store.write(state);                              // l'exécution est comptée AVANT la réponse (comme un vrai service)
+      const slow = marker(p, "slow");
+      if (slow?.[1]) await sleep(Number(slow[1]));
+      return reply(job);
     },
 
     async poll(cred: Credential, remoteJobId: string): Promise<PollResult> {
       const health = keyBehaviour(cred.apiKey);
       if (!health.ok) return { state: "failed", error: health.error };
-      const job = jobs.get(remoteJobId);
-      if (!job) return { state: "failed", error: providerError("unknown") };
-      job.polls += 1;
-      if (job.polls < 2) return { state: "running" };
-      return { state: "done", files: job.files, cost: { currency: "EUR", amount: 0 } };
+      const state = store.read();
+      const job = Object.values(state.jobs).find((j) => j.remoteJobId === remoteJobId);
+      if (!job || job.cancelled) return { state: "failed", error: providerError("unknown") };
+      if (job.pollFail) return { state: "failed", error: providerError(job.pollFail) };
+      job.pollsDone += 1;
+      store.write(state);
+      if (job.pollsNeeded === null || job.pollsDone < job.pollsNeeded) {
+        return { state: "running", ...(job.pollsNeeded ? { progress: Math.round((job.pollsDone / job.pollsNeeded) * 100) / 100 } : {}) };
+      }
+      return { state: "done", files: filesOf(job), ...(job.cost !== null ? { cost: { currency: "EUR", amount: job.cost } } : {}) };
+    },
+
+    async cancel(_cred: Credential, remoteJobId: string) {
+      const state = store.read();
+      const job = Object.values(state.jobs).find((j) => j.remoteJobId === remoteJobId);
+      if (job) { job.cancelled = true; store.write(state); }
     },
 
     classifyError(err: unknown) {

@@ -82,11 +82,12 @@ describe("registre des adaptateurs", () => {
     expect([...createRegistry({ simulated: false }).keys()]).toEqual([]);
     expect([...createRegistry({ simulated: true }).keys()]).toEqual(["simulated-image", "simulated-media"]);
   });
-  it("le faux adaptateur ne produit que du simulé, sans réseau, à coût nul", async () => {
+  // Phase 4.3 : le simulateur annonce un coût SIMULÉ (0,04 €/image) pour exercer les budgets — jamais une dépense réelle.
+  it("le faux adaptateur ne produit que du simulé, sans réseau, à coût simulé", async () => {
     const p = createFakeProvider({ id: "t", label: "t", kinds: ["image"] });
     expect(p.manifest.simulated).toBe(true);
     const done = await p.submit({ apiKey: "fake_ok" }, { modelId: "image-free", prompt: "chat" }, "k1");
-    expect(done).toMatchObject({ state: "done", cost: { amount: 0 } });
+    expect(done).toMatchObject({ state: "done", cost: { amount: 0.04 } });
     expect(p.estimate({ modelId: "image-unpriced", prompt: "x" })).toBeNull();
     expect(await p.submit({ apiKey: "fake_ok" }, { modelId: "image-free", prompt: "[[fail:timeout]]" }, "k2"))
       .toMatchObject({ state: "failed", error: { code: "timeout", retryable: true } });
@@ -361,7 +362,7 @@ async function setupTestEnvKeep(keyring: string) {
   pools.push(extra.pool);
   const { db } = extra;
   const config = loadConfig({
-    NODE_ENV: "test", DATABASE_URL: DB_URL, STORAGE_DIR: env.storageDir, WEB_ORIGIN: "http://localhost:5173",
+    NODE_ENV: "test", DATABASE_URL: DB_URL, STORAGE_DIR: env.storageDir, WEB_ORIGIN: "http://localhost:5173", GENERATION_WORKER: "false",
     ...(keyring ? { CREDENTIALS_KEYRING: keyring } : {}),
   });
   return { app: await buildApp(config, db, { logger: false }) };

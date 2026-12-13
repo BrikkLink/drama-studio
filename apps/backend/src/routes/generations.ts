@@ -1,0 +1,363 @@
+/**
+ * Générations (phase 4.3) : lancement (idempotent, contrôle de budget), suivi, annulation, relance, estimation.
+ * Budgets et résumé des coûts. Toutes les routes sont limitées au compte connecté.
+ * Rien d'interne n'est exposé : ni bail, ni travailleur, ni clé de soumission, ni identifiant de tâche du fournisseur.
+ */
+import { createHash } from "node:crypto";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import {
+  and, assetVersions, budgetOverrides, budgets, costRecords, desc, eq, generationAttempts, generationEvents, generationRequests,
+  generationResults, inArray, isNull, promptTemplateVersions, promptTemplates, sql, type Database,
+} from "@drama/database";
+import {
+  budgetCreateSchema, budgetUpdateSchema, generationCreateSchema, generationEstimateSchema, generationRetrySchema, GENERATION_STATUSES,
+  type CostNature, type CostSummary, type GenerationDetail, type GenerationInfo,
+} from "@drama/shared";
+import type { AppContext } from "../app.js";
+import { currentUser, requireUser } from "../lib/auth.js";
+import { logActivity } from "../lib/activity.js";
+import { budgetMessage, evaluateBudgets } from "../lib/budgets.js";
+import { HttpError, badRequest, notFound } from "../lib/errors.js";
+import { ownedEpisode, ownedProject, ownedScene } from "../lib/ownership.js";
+import { ownedTemplate, previewTemplate, templateVersion } from "../lib/prompts.js";
+import { resolveUsableCredential } from "../lib/providers.js";
+
+const idParam = z.object({ id: z.string().uuid() });
+type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+type RequestRow = typeof generationRequests.$inferSelect;
+const num = (v: string | null | undefined) => (v === null || v === undefined ? null : Number(v));
+
+/** JSON canonique (clés triées) : deux demandes identiques ont la même empreinte. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(v);
+}
+
+export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
+  const { db, providers, config } = ctx;
+  app.addHook("preHandler", requireUser);
+  app.addHook("onSend", async (_req, reply) => { reply.header("cache-control", "no-store"); });
+
+  // ------------------------------------------------------------ préparation commune (estimation / lancement)
+
+  /** Rend le prompt (complet obligatoire), vérifie fournisseur, modèle, clé, cible du budget, et estime le coût. */
+  async function plan(userId: string, input: z.infer<typeof generationEstimateSchema>) {
+    const template = await ownedTemplate(db, userId, input.templateId);
+    const preview = await previewTemplate(db, userId, template, input);
+    const version = await templateVersion(db, template.id, preview.versionId);
+    if (version.status === "rejected") throw badRequest("rejected_version", "Une version rejetée ne peut pas être utilisée");
+    if (!preview.complete) {
+      throw Object.assign(new HttpError(422, "missing_variables", `Variable(s) obligatoire(s) sans valeur : ${preview.missing.map((m) => m.label).join(", ")}`), { missing: preview.missing });
+    }
+    const [adapterId, modelId] = input.model.split("/") as [string, string];
+    const adapter = providers.registry.get(adapterId);
+    if (!adapter) throw new HttpError(409, "adapter_unavailable", "Ce fournisseur n'est pas disponible sur ce serveur");
+    // Clé du fournisseur : vérifiée dès maintenant (retour immédiat), et de nouveau au lancement réel.
+    await resolveUsableCredential(db, providers, userId, adapterId);
+
+    // Cible du budget : épisode (scène ou choix explicite) et projet.
+    let projectId = preview.context.projectId;
+    let episodeId: string | null = null;
+    if (input.sceneId) episodeId = (await ownedScene(db, userId, input.sceneId)).scene.episodeId;
+    if (input.episodeId) {
+      const ep = await ownedEpisode(db, userId, input.episodeId);
+      if (episodeId && episodeId !== input.episodeId) throw badRequest("context_conflict", "L'épisode ne correspond pas à celui de la scène");
+      if (projectId && projectId !== ep.projectId) throw badRequest("context_conflict", "L'épisode n'appartient pas à ce projet");
+      episodeId = input.episodeId;
+      projectId = ep.projectId;
+    }
+    if (projectId) await ownedProject(db, userId, projectId);
+
+    const nature: CostNature = adapter.manifest.simulated ? "simulated" : "real";
+    const estimate = adapter.estimate({ modelId, prompt: preview.text, params: version.params as Record<string, unknown> });
+    const refs = preview.model ? preview.references.slice(0, preview.model.referencesSent) : [];
+    const refVersionIds = refs.length ? (await db.select({ id: assetVersions.id, assetId: assetVersions.assetId, version: assetVersions.version })
+      .from(assetVersions).where(inArray(assetVersions.assetId, refs.map((r) => r.assetId))))
+      .filter((v) => refs.some((r) => r.assetId === v.assetId && r.assetVersion === v.version)).map((v) => v.id) : [];
+    return { template, version, preview, adapter, adapterId, modelId, nature, estimate, projectId, episodeId, refVersionIds };
+  }
+
+  // ------------------------------------------------------------ présentation
+
+  async function info(rows: RequestRow[]): Promise<GenerationInfo[]> {
+    if (!rows.length) return [];
+    const ids = rows.map((r) => r.id);
+    const tpls = await db.select({ id: promptTemplates.id, name: promptTemplates.name }).from(promptTemplates).where(inArray(promptTemplates.id, [...new Set(rows.map((r) => r.templateId))]));
+    const vers = await db.select({ id: promptTemplateVersions.id, version: promptTemplateVersions.version }).from(promptTemplateVersions).where(inArray(promptTemplateVersions.id, [...new Set(rows.map((r) => r.templateVersionId))]));
+    const est = await db.select().from(costRecords).where(and(inArray(costRecords.requestId, ids), eq(costRecords.type, "estimated")));
+    return rows.map((r) => {
+      const e = est.find((c) => c.requestId === r.id);
+      return {
+        id: r.id, status: r.status, kind: r.kind, adapterId: r.adapterId, modelId: r.modelId, simulated: r.costNature === "simulated",
+        templateId: r.templateId, templateName: tpls.find((t) => t.id === r.templateId)?.name ?? null,
+        templateVersion: vers.find((v) => v.id === r.templateVersionId)?.version ?? null,
+        projectId: r.projectId, episodeId: r.episodeId, sceneId: r.sceneId, prompt: r.renderedPrompt,
+        attemptCount: r.attemptCount, maxAttempts: r.maxAttempts, nextRunAt: r.nextRunAt.toISOString(), deadlineAt: r.deadlineAt.toISOString(),
+        cancelRequested: Boolean(r.cancelRequestedAt), lastErrorCode: r.lastErrorCode, lastErrorMessage: r.lastErrorMessage, budgetOverride: r.budgetOverride,
+        estimated: { amount: num(e?.amount), currency: e?.currency ?? "EUR", nature: r.costNature },
+        createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
+      };
+    });
+  }
+
+  async function detail(r: RequestRow): Promise<GenerationDetail> {
+    const [base] = await info([r]);
+    const attempts = await db.select().from(generationAttempts).where(eq(generationAttempts.requestId, r.id)).orderBy(generationAttempts.attemptNo);
+    const events = await db.select().from(generationEvents).where(eq(generationEvents.requestId, r.id)).orderBy(generationEvents.createdAt);
+    const results = await db.select({ position: generationResults.position, assetId: generationResults.assetId, version: assetVersions.version, mime: assetVersions.mimeType, format: assetVersions.format })
+      .from(generationResults).innerJoin(assetVersions, eq(assetVersions.id, generationResults.assetVersionId))
+      .where(eq(generationResults.requestId, r.id)).orderBy(generationResults.position);
+    const costs = await db.select().from(costRecords).where(eq(costRecords.requestId, r.id)).orderBy(costRecords.createdAt);
+    return {
+      ...base!,
+      attempts: attempts.map((a) => ({
+        attemptNo: a.attemptNo, status: a.status, startedAt: a.startedAt.toISOString(), submittedAt: a.submittedAt?.toISOString() ?? null,
+        finishedAt: a.finishedAt?.toISOString() ?? null, errorCode: a.errorCode, errorMessage: a.errorMessage, retryable: a.retryable,
+      })),
+      events: events.map((e) => ({ fromStatus: e.fromStatus, toStatus: e.toStatus, attemptNo: e.attemptNo, actor: e.actor, reason: e.reason, at: e.createdAt.toISOString() })),
+      results: results.map((x) => ({ position: x.position, assetId: x.assetId, assetVersion: x.version, mimeType: x.mime, kind: x.mime.split("/")[0] ?? "" })),
+      costs: costs.map((c) => ({
+        type: c.type, nature: c.nature, amount: num(c.amount), currency: c.currency, unit: c.unit, quantity: num(c.quantity),
+        source: c.source as "published" | "reported" | "unknown", attemptNo: attempts.find((a) => a.id === c.attemptId)?.attemptNo ?? null, createdAt: c.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async function owned(userId: string, id: string, lockTx?: Tx) {
+    const q = (lockTx ?? db).select().from(generationRequests).where(and(eq(generationRequests.id, id), eq(generationRequests.ownerId, userId))).limit(1);
+    const [r] = lockTx ? await q.for("update") : await q;
+    if (!r) throw notFound("Génération introuvable");
+    return r;
+  }
+  const setActor = (tx: Tx, reason: string) => tx.execute(sql`select set_config('drama.actor', 'user', true), set_config('drama.reason', ${reason}, true)`);
+
+  // ------------------------------------------------------------ estimation (rien n'est créé)
+
+  app.post("/api/generations/estimate", async (req) => {
+    const user = currentUser(req);
+    const input = generationEstimateSchema.parse(req.body);
+    const p = await plan(user.id, input);
+    const amount = p.estimate?.amount ?? null;
+    const checks = await evaluateBudgets(db, user.id, { projectId: p.projectId, episodeId: p.episodeId }, p.nature, amount);
+    return {
+      prompt: p.preview.text, nature: p.nature, simulated: p.nature === "simulated",
+      estimate: p.estimate ? { amount: p.estimate.amount, currency: p.estimate.currency, unit: p.estimate.unit, quantity: p.estimate.quantity } : null,
+      budgets: checks, blocked: checks.some((c) => c.exceeded), message: checks.some((c) => c.exceeded) ? budgetMessage(checks) : null,
+      references: p.refVersionIds.length, warnings: p.preview.warnings,
+    };
+  });
+
+  // ------------------------------------------------------------ lancement
+
+  app.post("/api/generations", { config: { rateLimit: { max: config.GENERATION_RATE_LIMIT_PER_MIN, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const user = currentUser(req);
+    const input = generationCreateSchema.parse(req.body);
+    const { idempotencyKey, confirmBudgetOverride, ...rest } = input;
+
+    // Même clé déjà utilisée : même demande → on renvoie l'existante ; demande différente → refus.
+    const replay = async () => {
+      const [ex] = await db.select().from(generationRequests).where(and(eq(generationRequests.ownerId, user.id), eq(generationRequests.idempotencyKey, idempotencyKey))).limit(1);
+      return ex ?? null;
+    };
+    const p = await plan(user.id, rest);
+    const requestHash = createHash("sha256").update(canonical({ ...rest, versionId: p.version.id })).digest("hex");
+    const existing = await replay();
+    if (existing) {
+      if (existing.requestHash !== requestHash) throw new HttpError(409, "idempotency_conflict", "Cette clé a déjà servi pour une autre demande");
+      return reply.code(200).send({ generation: await detail(existing), replay: true });
+    }
+
+    const amount = p.estimate?.amount ?? null;
+    const created = await db.transaction(async (tx) => {
+      const checks = await evaluateBudgets(tx, user.id, { projectId: p.projectId, episodeId: p.episodeId }, p.nature, amount, { lock: true });
+      const exceeded = checks.filter((c) => c.exceeded);
+      if (exceeded.length && !confirmBudgetOverride) {
+        throw Object.assign(new HttpError(409, "budget_exceeded", budgetMessage(checks)), { budgets: exceeded });
+      }
+      await setActor(tx, exceeded.length ? "création avec dépassement de budget confirmé" : "création");
+      const [r] = await tx.insert(generationRequests).values({
+        ownerId: user.id, projectId: p.projectId, episodeId: p.episodeId, sceneId: rest.sceneId ?? null,
+        templateId: p.template.id, templateVersionId: p.version.id, adapterId: p.adapterId, modelId: p.modelId, kind: p.adapter.manifest.models.find((m) => m.id === p.modelId)!.kind,
+        renderedPrompt: p.preview.text, params: p.version.params, context: { ...p.preview.context, outfitId: rest.outfitId ?? null, expressionId: rest.expressionId ?? null, variantId: rest.variantId ?? null, angleId: rest.angleId ?? null, inputs: rest.inputs },
+        referenceAssetVersionIds: p.refVersionIds, costNature: p.nature, idempotencyKey, requestHash,
+        maxAttempts: config.GENERATION_MAX_ATTEMPTS, deadlineAt: new Date(Date.now() + config.GENERATION_DEADLINE_MS),
+        budgetOverride: exceeded.length > 0,
+      }).onConflictDoNothing({ target: [generationRequests.ownerId, generationRequests.idempotencyKey] }).returning();
+      if (!r) return null; // course : même clé insérée à l'instant par un double envoi
+      await tx.insert(costRecords).values({
+        ownerId: user.id, requestId: r.id, projectId: p.projectId, episodeId: p.episodeId, adapterId: p.adapterId, modelId: p.modelId,
+        type: "estimated", nature: p.nature, amount: amount === null ? null : String(amount), currency: p.estimate?.currency ?? "EUR",
+        unit: p.estimate?.unit ?? null, quantity: p.estimate ? String(p.estimate.quantity) : null, source: amount === null ? "unknown" : "published",
+      });
+      for (const b of exceeded) {
+        await tx.insert(budgetOverrides).values({ ownerId: user.id, requestId: r.id, budgetId: b.budgetId, limitAmount: String(b.limit), projectedAmount: b.projected === null ? null : String(b.projected), reason: b.unknownCost ? "prix inconnu" : "dépassement" });
+      }
+      return r;
+    });
+    const row = created ?? (await replay());
+    if (!row) throw new HttpError(409, "idempotency_conflict", "Demande concurrente");
+    if (!created) {
+      if (row.requestHash !== requestHash) throw new HttpError(409, "idempotency_conflict", "Cette clé a déjà servi pour une autre demande");
+      return reply.code(200).send({ generation: await detail(row), replay: true });
+    }
+    await logActivity(db, req, "generation.create", { entityType: "generation", entityId: row.id, meta: { model: input.model, simulated: p.nature === "simulated", budgetOverride: row.budgetOverride } });
+    reply.code(201);
+    return { generation: await detail(row), replay: false };
+  });
+
+  // ------------------------------------------------------------ consultation
+
+  app.get("/api/generations", async (req) => {
+    const user = currentUser(req);
+    const q = z.object({
+      status: z.enum(GENERATION_STATUSES).optional(), projectId: z.string().uuid().optional(), episodeId: z.string().uuid().optional(),
+      templateId: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(200).default(50),
+    }).parse(req.query);
+    const rows = await db.select().from(generationRequests).where(and(
+      eq(generationRequests.ownerId, user.id),
+      q.status ? eq(generationRequests.status, q.status) : undefined,
+      q.projectId ? eq(generationRequests.projectId, q.projectId) : undefined,
+      q.episodeId ? eq(generationRequests.episodeId, q.episodeId) : undefined,
+      q.templateId ? eq(generationRequests.templateId, q.templateId) : undefined,
+    )).orderBy(desc(generationRequests.createdAt)).limit(q.limit);
+    return { items: await info(rows) };
+  });
+
+  app.get("/api/generations/:id", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    return { generation: await detail(await owned(user.id, id)) };
+  });
+
+  // ------------------------------------------------------------ annulation et relance (idempotentes)
+
+  app.post("/api/generations/:id/cancel", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    await db.transaction(async (tx) => {
+      const r = await owned(user.id, id, tx);
+      if (r.status === "cancelled") return;
+      if (r.status === "succeeded" || r.status === "failed") throw new HttpError(409, "already_finished", "Cette génération est déjà terminée");
+      if (r.status === "queued" && !r.leaseOwner) {
+        await setActor(tx, "annulée par l'utilisateur (avant envoi)");
+        await tx.update(generationRequests).set({ status: "cancelled", cancelRequestedAt: new Date(), finishedAt: new Date() }).where(eq(generationRequests.id, r.id));
+      } else if (!r.cancelRequestedAt) {
+        // En cours chez le fournisseur : le moteur annule la tâche distante puis passe à « annulé ».
+        await tx.update(generationRequests).set({ cancelRequestedAt: new Date(), nextRunAt: new Date() }).where(eq(generationRequests.id, r.id));
+      }
+    });
+    await logActivity(db, req, "generation.cancel", { entityType: "generation", entityId: id });
+    return { generation: await detail(await owned(user.id, id)) };
+  });
+
+  app.post("/api/generations/:id/retry", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const { confirmBudgetOverride } = generationRetrySchema.parse(req.body ?? {});
+    await db.transaction(async (tx) => {
+      const r = await owned(user.id, id, tx);
+      if (r.status !== "failed") throw new HttpError(409, "not_failed", "Seule une génération échouée peut être relancée");
+      if (r.manualRetries >= 20) throw new HttpError(409, "too_many_retries", "Trop de relances manuelles pour cette génération");
+      await resolveUsableCredential(tx as unknown as Database, providers, user.id, r.adapterId);
+      const est = (await tx.select().from(costRecords).where(and(eq(costRecords.requestId, r.id), eq(costRecords.type, "estimated"))))[0];
+      const checks = await evaluateBudgets(tx, user.id, { projectId: r.projectId, episodeId: r.episodeId }, r.costNature, num(est?.amount), { lock: true });
+      const exceeded = checks.filter((c) => c.exceeded);
+      if (exceeded.length && !confirmBudgetOverride) throw Object.assign(new HttpError(409, "budget_exceeded", budgetMessage(checks)), { budgets: exceeded });
+      for (const b of exceeded) {
+        await tx.insert(budgetOverrides).values({ ownerId: user.id, requestId: r.id, budgetId: b.budgetId, limitAmount: String(b.limit), projectedAmount: b.projected === null ? null : String(b.projected), reason: "relance" })
+          .onConflictDoNothing();
+      }
+      await setActor(tx, "relance manuelle");
+      await tx.update(generationRequests).set({
+        status: "queued", finishedAt: null, nextRunAt: new Date(), manualRetries: r.manualRetries + 1,
+        maxAttempts: Math.min(50, r.attemptCount + config.GENERATION_MAX_ATTEMPTS), budgetOverride: r.budgetOverride || exceeded.length > 0,
+        deadlineAt: new Date(Date.now() + config.GENERATION_DEADLINE_MS), cancelRequestedAt: null,
+      }).where(and(eq(generationRequests.id, r.id), eq(generationRequests.status, "failed")));
+    });
+    await logActivity(db, req, "generation.retry", { entityType: "generation", entityId: id });
+    return { generation: await detail(await owned(user.id, id)) };
+  });
+
+  // ------------------------------------------------------------ budgets
+
+  const budgetView = async (userId: string) => {
+    const rows = await db.select().from(budgets).where(and(eq(budgets.ownerId, userId), isNull(budgets.archivedAt))).orderBy(budgets.createdAt);
+    const out = [];
+    for (const b of rows) {
+      const [c] = (await evaluateBudgets(db, userId, { projectId: b.projectId, episodeId: b.episodeId }, b.nature, 0)).filter((x) => x.budgetId === b.id);
+      out.push({ id: b.id, scope: b.scope, projectId: b.projectId, episodeId: b.episodeId, period: b.period, nature: b.nature, limitAmount: Number(b.limitAmount),
+        currency: b.currency, targetName: c?.targetName ?? null, spent: c?.spent ?? 0, committed: c?.committed ?? 0 });
+    }
+    return out;
+  };
+
+  app.get("/api/budgets", async (req) => ({ items: await budgetView(currentUser(req).id) }));
+
+  app.post("/api/budgets", async (req, reply) => {
+    const user = currentUser(req);
+    const b = budgetCreateSchema.parse(req.body);
+    if (b.projectId) await ownedProject(db, user.id, b.projectId);
+    if (b.episodeId) await ownedEpisode(db, user.id, b.episodeId);
+    const [row] = await db.insert(budgets).values({
+      ownerId: user.id, scope: b.scope, projectId: b.projectId ?? null, episodeId: b.episodeId ?? null, period: b.period, nature: b.nature, limitAmount: String(b.limitAmount),
+    }).onConflictDoNothing().returning();
+    if (!row) throw new HttpError(409, "budget_exists", "Un budget actif existe déjà pour cette portée, cette période et cette nature");
+    await logActivity(db, req, "budget.create", { entityType: "budget", entityId: row.id, meta: { scope: b.scope, period: b.period, nature: b.nature, limit: b.limitAmount } });
+    reply.code(201);
+    return { budget: (await budgetView(user.id)).find((x) => x.id === row.id) };
+  });
+
+  const ownedBudget = async (userId: string, id: string) => {
+    const [b] = await db.select().from(budgets).where(and(eq(budgets.id, id), eq(budgets.ownerId, userId), isNull(budgets.archivedAt))).limit(1);
+    if (!b) throw notFound("Budget introuvable");
+    return b;
+  };
+
+  app.patch("/api/budgets/:id", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const { limitAmount } = budgetUpdateSchema.parse(req.body);
+    const b = await ownedBudget(user.id, id);
+    await db.update(budgets).set({ limitAmount: String(limitAmount) }).where(eq(budgets.id, b.id));
+    await logActivity(db, req, "budget.update", { entityType: "budget", entityId: b.id, meta: { from: Number(b.limitAmount), to: limitAmount } });
+    return { budget: (await budgetView(user.id)).find((x) => x.id === b.id) };
+  });
+
+  app.post("/api/budgets/:id/archive", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const b = await ownedBudget(user.id, id);
+    await db.update(budgets).set({ archivedAt: new Date() }).where(eq(budgets.id, b.id));
+    await logActivity(db, req, "budget.archive", { entityType: "budget", entityId: b.id });
+    return { ok: true };
+  });
+
+  // ------------------------------------------------------------ coûts : réel et simulé JAMAIS additionnés
+
+  app.get("/api/costs/summary", async (req) => {
+    const user = currentUser(req);
+    const q = z.object({ projectId: z.string().uuid().optional(), episodeId: z.string().uuid().optional() }).parse(req.query);
+    if (q.projectId) await ownedProject(db, user.id, q.projectId);
+    if (q.episodeId) await ownedEpisode(db, user.id, q.episodeId);
+    const scope = sql`${q.projectId ? sql`and c.project_id = ${q.projectId}::uuid` : sql``} ${q.episodeId ? sql`and c.episode_id = ${q.episodeId}::uuid` : sql``}`;
+    const out: CostSummary[] = [];
+    for (const nature of ["real", "simulated"] as const) {
+      const [t] = (await db.execute<{ actual: string | null; open: string | null; unknown: number }>(sql`
+        select (select sum(amount) from cost_records c where c.owner_id = ${user.id} and c.type = 'actual' and c.nature = ${nature} ${scope}) as actual,
+               (select sum(c.amount) from cost_records c join generation_requests r on r.id = c.request_id
+                 where c.owner_id = ${user.id} and c.type = 'estimated' and c.nature = ${nature} and r.status in ('queued','preparing','running') ${scope}) as open,
+               (select count(*)::int from cost_records c where c.owner_id = ${user.id} and c.nature = ${nature} and c.amount is null ${scope}) as unknown`)).rows;
+      const by = (await db.execute<{ adapter_id: string; model_id: string; actual: string; n: number }>(sql`
+        select adapter_id, model_id, coalesce(sum(amount), 0) as actual, count(*)::int as n from cost_records c
+        where c.owner_id = ${user.id} and c.type = 'actual' and c.nature = ${nature} ${scope}
+        group by adapter_id, model_id order by 3 desc`)).rows;
+      out.push({ nature, currency: "EUR", estimatedOpen: Number(t?.open ?? 0), actual: Number(t?.actual ?? 0), unknownCount: t?.unknown ?? 0,
+        byProvider: by.map((x) => ({ adapterId: x.adapter_id, modelId: x.model_id, actual: Number(x.actual), count: x.n })) });
+    }
+    return { items: out };
+  });
+}
+
+

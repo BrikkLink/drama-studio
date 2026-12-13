@@ -305,3 +305,4 @@ export interface ProviderModelInfo {
   capabilities: Record<string, unknown>; pricing: Record<string, unknown> | null;
 }
 export * from "./prompts.js";
+export * from "./generations.js";

@@ -43,6 +43,13 @@
       "when": 1797195678640,
       "tag": "0005_prompt_factory",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797196900574,
+      "tag": "0006_generation_engine",
+      "breakpoints": true
     }
   ]
 }

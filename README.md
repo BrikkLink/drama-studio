@@ -3,7 +3,7 @@
 Studio personnel de production audiovisuelle assistée par IA (mini-séries, films courts, contenus verticaux).
 100 % cloud, piloté depuis un smartphone (PWA installable).
 
-**Statut : Phase 2a — Character Vault terminée.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Statut : Phase 4.3 — moteur de génération terminé (fournisseurs simulés), en attente de validation.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Ce qui fonctionne aujourd'hui
 - Compte administrateur (le 1er inscrit), connexion par session sécurisée
@@ -14,6 +14,8 @@ Studio personnel de production audiovisuelle assistée par IA (mini-séries, fil
 - World Builder (décors, variantes, angles, objets) et structure épisode → séquences → scènes
 - Provider Hub : clés API chiffrées (AES-256-GCM versionné), vérification, révocation, catalogue — avec adaptateurs **simulés** uniquement (aucune génération réelle à ce stade)
 - Prompt Factory : modèles de prompts versionnés à variables dynamiques, remplis automatiquement depuis les personnages, décors et scènes, avec références visuelles jointes et compatibilité des modèles (aucune génération à ce stade)
+- Moteur de génération (Production Room) : file fiable dans PostgreSQL, reprise après redémarrage sans doublon ni double facturation, budgets par compte / projet / épisode, coûts estimés, réels et simulés séparés — **fournisseurs simulés uniquement, aucun crédit consommé**
+- Une seule application responsive : téléphone (S26) et Chrome sur PC
 - Dashboard avec chiffres réels uniquement
 
 ## Démarrage rapide

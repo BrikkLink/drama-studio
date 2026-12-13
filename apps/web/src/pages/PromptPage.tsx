@@ -8,6 +8,7 @@ import {
 } from "@drama/shared";
 import { ApiError, api, errorMessage, fileUrl } from "../lib/api";
 import { PageHeader } from "../components/PageHeader";
+import { LaunchGeneration } from "../components/generation";
 import { ErrorText, StatusBadge } from "../components/ui";
 
 interface Detail { template: PromptTemplateInfo; versions: PromptVersionInfo[] }
@@ -365,6 +366,9 @@ function Preview({ template, versions }: { template: PromptTemplateInfo; version
               </>
             )}
             <button className="btn-ghost w-full" disabled={!result.complete} onClick={() => void copy()}><Copy size={20} />{copied ? "Copié !" : "Copier le prompt"}</button>
+            {result.complete && model
+              ? <LaunchGeneration key={JSON.stringify(ctx())} context={{ ...ctx(), templateId: template.id, model, episodeId: episodeId || undefined }} />
+              : result.complete && <p className="text-sm text-muted">Choisis un modèle pour pouvoir lancer une génération.</p>}
           </>
         )}
       </section>

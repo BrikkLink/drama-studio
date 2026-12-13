@@ -79,3 +79,33 @@ Voir `docs/RECOVERY.md` : base + médias, chiffrées (restic), dépôt local + d
 - **Compatibilité** : chaque version déclare ses modèles (`fournisseur/modèle`), vérifiés contre le catalogue à l'enregistrement (existant, disponible, même type). Aperçu avec un modèle non déclaré → 409. Si le modèle accepte moins d'images de référence qu'il n'y en a, l'excédent est **signalé**, jamais ignoré en silence.
 - **Versions** : mêmes règles que les références (une validée n'est jamais remplacée sans confirmation ; une rejetée ne peut pas être mise en usage ; la version en usage ne peut pas être rejetée ; archiver un modèle validé se confirme). Versions immuables, numérotées sous verrou.
 - **Aperçu et rendu n'écrivent rien** et ne contactent aucun fournisseur. Le rendu final est le texte que la phase 4.3 figera dans une demande de génération.
+
+## Moteur de génération (phase 4.3)
+
+### Écart avec le cahier des charges : file dans PostgreSQL au lieu de Redis + BullMQ
+Le cahier recommande Redis + BullMQ. La file est faite dans PostgreSQL, pour quatre raisons :
+1. **Exactement une fois, prouvable** : changement d'état, résultat, asset et coût réel sont écrits dans **une seule transaction**. Avec BullMQ, l'état de la tâche (Redis) et les données (PostgreSQL) vivent dans deux systèmes : un arrêt entre les deux donne un doublon ou une perte.
+2. **Une seule chose à sauvegarder** : la file est déjà dans les sauvegardes chiffrées (restic) ; Redis aurait demandé une persistance AOF et sa propre sauvegarde.
+3. **Volume** : quelques dizaines de générations par jour, chacune de plusieurs secondes à minutes ; `FOR UPDATE SKIP LOCKED` suffit largement.
+4. **VM de 12 Go** : un service de moins à faire tourner et à surveiller.
+Redis reste installé (limitation de débit éventuelle plus tard) mais n'est pas utilisé. Si le volume devait exploser, l'interface `GenerationEngine` permet de changer de file sans toucher aux routes.
+
+### Fonctionnement
+```
+POST /api/generations ──► generation_requests (queued) + coût estimé       [1 transaction, clé d'idempotence]
+travailleur (dans le backend) :
+  réclame (bail, SKIP LOCKED) ─► preparing ─► tentative + clé de soumission ENREGISTRÉE ─► envoi au fournisseur
+  ─► running ─► interrogations ─► fichier vérifié (format réel) ─► asset + résultat + coût réel + succeeded  [1 transaction]
+```
+- **Baux** : chaque tâche prise porte `lease_owner` + `lease_expires_at`. Un travailleur mort (arrêt brutal) laisse un bail qui expire ; un autre reprend la tâche. Toute écriture après un appel au fournisseur vérifie d'abord que le bail est toujours le sien (un travailleur « zombie » ne peut rien écrire).
+- **Pas de double exécution** : la clé de soumission (`<demande>:<tentative>`) est enregistrée **avant** l'appel. Si la réponse est perdue (arrêt, délai), la reprise renvoie la **même clé** : un fournisseur idempotent renvoie la tâche existante. Un fournisseur sans idempotence → échec « résultat inconnu », jamais de renvoi à l'aveugle (risque de payer deux fois).
+- **Pas de double facturation** : un seul coût réel par demande (index unique + déclencheur en ajout seul).
+- **Erreurs** : temporaires → nouvelle tentative avec délais progressifs (30 s, 2 min, 10 min, ou le délai demandé par le fournisseur) ; définitives → échec immédiat ; 3 tentatives au plus ; tentative bloquée → abandonnée (et annulée chez le fournisseur) après 15 min ; échéance globale 2 h.
+- **Arrêt propre (SIGTERM)** : le travailleur finit son étape, libère ses baux, puis le serveur s'arrête ; au redémarrage la reprise est immédiate.
+- **États et historique** : les transitions autorisées sont imposées **par la base** (déclencheur) et chaque transition est écrite automatiquement dans `generation_events` (auteur, motif, tentative). `generation_events` et `cost_records` refusent UPDATE, DELETE et TRUNCATE.
+- **Budgets** : plafonds par compte, projet et épisode, mensuels (UTC) ou totaux, de nature *réelle* ou *simulée* (un coût simulé n'est **jamais** compté dans un budget réel). Vérifiés sous verrou au lancement (pas de dépassement par lancements simultanés) puis à nouveau à la préparation. Dépassement ou prix inconnu → refus 409, sauf confirmation explicite tracée dans `budget_overrides`.
+- **Fournisseurs** : uniquement les adaptateurs simulés ; ils simulent indisponibilités, délais, erreurs, réponses incomplètes, fichiers corrompus, tâches bloquées, et produisent de vrais fichiers PNG / WAV / MP4 vérifiables (ffprobe). Le contrat commun (`supportsIdempotency`, `supportsCancel`, `cancel`) prépare les vrais fournisseurs.
+- **Sécurité** : chaque lecture, annulation et relance vérifie le propriétaire ; les références (personnage, décor, scène, épisode, projet, modèle de prompt) sont revérifiées au moment de la préparation ; aucun identifiant interne (bail, clé de soumission, identifiant chez le fournisseur) n'est exposé par l'API.
+
+### Une seule application
+Les écrans de génération (Aperçu → « Lancer la génération… », Production Room, Réglages → coûts et budgets) utilisent les composants existants ; même code pour le téléphone et Chrome PC (une colonne sur téléphone, deux sur écran large). Aucune refonte graphique.

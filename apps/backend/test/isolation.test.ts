@@ -25,6 +25,10 @@ const SELF_SCOPED = new Set([
   "GET /api/providers", "GET /api/providers/models", "POST /api/provider-accounts",
   // Prompt Factory : liste et création limitées au compte connecté.
   "GET /api/prompts", "POST /api/prompts",
+  // Moteur de génération : liste, création, estimation, budgets, résumé des coûts — limités au compte connecté
+  // (les identifiants glissés dans le corps ou l'adresse sont attaqués dans bodyAttacks).
+  "GET /api/generations", "POST /api/generations", "POST /api/generations/estimate",
+  "GET /api/budgets", "POST /api/budgets", "GET /api/costs/summary",
 ]);
 
 /** Une attaque par route protégée : clé = « MÉTHODE motif-de-route ». */
@@ -121,6 +125,12 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "POST /api/prompts/:id/duplicate": { url: `/api/prompts/${a.prompt}/duplicate` },
     "POST /api/prompts/:id/preview": { url: `/api/prompts/${a.prompt}/preview`, body: { characterId: b.character } },
     "POST /api/prompts/:id/render": { url: `/api/prompts/${a.prompt}/render`, body: { characterId: b.character } },
+    // ---- Moteur de génération (phase 4.3)
+    "GET /api/generations/:id": { url: `/api/generations/${a.generation}` },
+    "POST /api/generations/:id/cancel": { url: `/api/generations/${a.generation}/cancel` },
+    "POST /api/generations/:id/retry": { url: `/api/generations/${a.generation}/retry`, body: { confirmBudgetOverride: true } },
+    "PATCH /api/budgets/:id": { url: `/api/budgets/${a.budget}`, body: { limitAmount: 999 } },
+    "POST /api/budgets/:id/archive": { url: `/api/budgets/${a.budget}/archive` },
   };
 }
 
@@ -168,6 +178,18 @@ function bodyAttacks(): Array<{ name: string; method: string; url: string; body:
     { name: "rendu final avec la scène de A", method: "POST", url: `/api/prompts/${b.prompt}/render`, body: { sceneId: a.scene } },
     { name: "mettre en usage une version de A dans son modèle", method: "POST", url: `/api/prompts/${b.prompt}/current`, body: { versionId: a.promptVersion, confirmReplaceValidated: true } },
     { name: "valider une version de A via son modèle", method: "POST", url: `/api/prompts/${b.prompt}/versions/${a.promptVersion}/validate`, body: {} },
+    // Générations : B glisse les identifiants de A dans SA demande.
+    { name: "génération avec le modèle de prompt de A", method: "POST", url: "/api/generations", body: { templateId: a.genPrompt, model: "simulated-image/image-free", characterId: b.character, idempotencyKey: "attaque-0001" } },
+    { name: "génération avec le personnage de A", method: "POST", url: "/api/generations", body: { templateId: b.genPrompt, model: "simulated-image/image-free", characterId: a.character, idempotencyKey: "attaque-0002" } },
+    { name: "génération avec la scène de A", method: "POST", url: "/api/generations", body: { templateId: b.genPrompt, model: "simulated-image/image-free", sceneId: a.scene, idempotencyKey: "attaque-0003" } },
+    { name: "génération imputée à l'épisode de A", method: "POST", url: "/api/generations", body: { templateId: b.genPrompt, model: "simulated-image/image-free", characterId: b.character, episodeId: a.episode, idempotencyKey: "attaque-0004" } },
+    { name: "génération imputée au projet de A", method: "POST", url: "/api/generations", body: { templateId: b.genPrompt, model: "simulated-image/image-free", characterId: b.character, projectId: a.project, idempotencyKey: "attaque-0005" } },
+    { name: "estimation avec le modèle de A", method: "POST", url: "/api/generations/estimate", body: { templateId: a.genPrompt, model: "simulated-image/image-free", characterId: b.character } },
+    { name: "estimation imputée à l'épisode de A", method: "POST", url: "/api/generations/estimate", body: { templateId: b.genPrompt, model: "simulated-image/image-free", characterId: b.character, episodeId: a.episode } },
+    { name: "budget sur le projet de A", method: "POST", url: "/api/budgets", body: { scope: "project", projectId: a.project, period: "month", nature: "real", limitAmount: 1 } },
+    { name: "budget sur l'épisode de A", method: "POST", url: "/api/budgets", body: { scope: "episode", episodeId: a.episode, period: "month", nature: "real", limitAmount: 1 } },
+    { name: "coûts du projet de A", method: "GET", url: `/api/costs/summary?projectId=${a.project}`, body: undefined },
+    { name: "coûts de l'épisode de A", method: "GET", url: `/api/costs/summary?episodeId=${a.episode}`, body: undefined },
   ];
 }
 
@@ -185,11 +207,14 @@ async function snapshotA() {
     passkeys: await get("/api/auth/passkeys"),
     providerAccount: await get(`/api/provider-accounts/${a.providerAccount}`),
     prompt: await get(`/api/prompts/${a.prompt}`),
+    generation: await get(`/api/generations/${a.generation}`),
+    budgets: await get("/api/budgets"),
   });
 }
 
 beforeAll(async () => {
-  env = await setupTestEnv();
+  // Plus de 300 requêtes en une minute dans ce fichier : limite globale relevée pour ce test uniquement.
+  env = await setupTestEnv({ RATE_LIMIT_PER_MIN: "100000" });
   call = caller(env.app);
   A = await register(env.app, "a@example.com");
   B = await register(env.app, "b@example.com");
@@ -228,6 +253,11 @@ beforeAll(async () => {
     const tpl = (await call(cookie, "POST", "/api/prompts", { name: `Prompt ${who}`, category: "portrait", body: `Portrait de {{character.name}} par ${who}` })).json().template;
     store.prompt = tpl.id;
     store.promptVersion = tpl.currentVersion.id;
+    store.genPrompt = (await call(cookie, "POST", "/api/prompts", { name: `Génération ${who}`, category: "portrait", body: "{{character.name}}", compatibleModels: ["simulated-image/image-free"] })).json().template.id;
+    const gen = await call(cookie, "POST", "/api/generations", { templateId: store.genPrompt, model: "simulated-image/image-free", characterId: store.character, idempotencyKey: `cle-generation-${who}` });
+    if (gen.statusCode !== 201) throw new Error(`génération ${who} : ${gen.body}`);
+    store.generation = gen.json().generation.id;
+    store.budget = (await call(cookie, "POST", "/api/budgets", { scope: "project", projectId: store.project, period: "month", nature: "simulated", limitAmount: 50 })).json().budget.id;
   }
   // Passkey de A, insérée directement (la création réelle exige un authentificateur, testée en E2E).
   a.passkey = "cGFzc2tleS1kZS1h";
@@ -322,6 +352,18 @@ describe("le compte B ne peut rien faire sur les ressources du compte A", () => 
     expect(promptsB).not.toContain(a.prompt);
     expect(promptsB).not.toContain("Prompt A");
     expect((await call(B, "GET", "/api/prompts?archived=true")).json().items).toEqual([]);
+    const gensB = (await call(B, "GET", "/api/generations")).json().items;
+    expect(gensB.map((x: { id: string }) => x.id)).toEqual([b.generation]);
+    expect((await call(B, "GET", "/api/budgets")).body).not.toContain(a.budget);
+  });
+
+  it("les clés d'idempotence sont propres à chaque compte : la clé de A réutilisée par B crée la génération de B, sans toucher à celle de A", async () => {
+    const before = await snapshotA();
+    const r = await call(B, "POST", "/api/generations", { templateId: b.genPrompt, model: "simulated-image/image-free", characterId: b.character, idempotencyKey: "cle-generation-A" });
+    expect(r.statusCode).toBe(201);
+    expect(r.json().generation.id).not.toBe(a.generation);
+    expect(r.body).not.toContain(a.generation);
+    expect(await snapshotA()).toEqual(before);
   });
 
   it("le fichier de A n'est pas téléchargeable par B, même en devinant le numéro de version", async () => {

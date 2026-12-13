@@ -7,6 +7,7 @@ import { api, ApiError } from "../lib/api";
 import { addPasskey, deviceName, passkeySupported } from "../lib/passkey";
 import { PageHeader } from "../components/PageHeader";
 import { useLogout, useSession } from "../lib/session";
+import { CostsAndBudgets } from "../components/budgets";
 
 export function SettingsPage() {
   const qc = useQueryClient();
@@ -64,6 +65,8 @@ export function SettingsPage() {
           <p><span className="text-muted">Email : </span>{user?.email}</p>
           <button className="btn-ghost mt-2 w-full" onClick={() => void logout()}><LogOut size={20} />Se déconnecter</button>
         </section>
+
+        <CostsAndBudgets />
 
         <section className="card space-y-2 lg:col-span-2">
           <h2 className="font-semibold">Fournisseurs IA &amp; clés API</h2>

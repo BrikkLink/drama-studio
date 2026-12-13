@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
 **Mis à jour :** 13/12/2026
-**Phase actuelle :** 4.2 — Prompt Factory ✅ terminée — **en attente de validation avant la 4.3**
-**Prochaine étape :** 4.3 moteur de génération (file, reprises, budgets) avec adaptateurs simulés, après validation du rapport 4.2 ; en parallèle, mise en ligne Oracle (attend la VM)
+**Phase actuelle :** 4.3 — moteur de génération ✅ terminé (fournisseurs simulés) — **en attente de validation avant la 4.4**
+**Prochaine étape :** 4.4 premier vrai fournisseur, après validation du rapport 4.3 ; en parallèle, mise en ligne Oracle (attend la VM)
 
-**Avancement estimé :** MVP ≈ 36 % · produit complet ≈ 18 % (la génération IA, la production et le montage ne sont pas commencés)
+**Avancement estimé :** MVP ≈ 44 % · produit complet ≈ 22 % (moteur prêt, mais aucun vrai fournisseur branché ; production d'épisode et montage pas commencés)
 
 ## Terminé (avec preuve)
 | Fonctionnalité | Preuve |
@@ -25,6 +25,10 @@
 | Migration 0004 sur base remplie sans perte (md5 de chaque table identique) | `migration.test.ts` (4) + copie de la prod simulée 0001 → 0004 |
 | Vérifications 4.1 : copie externe du trousseau, rotation interrompue puis reprise, droits root:drama 640, fuites (en-têtes, 500, Caddy, PostgreSQL) | `leaks.test.ts` (7), `tests/system/*`, `docs/RECOVERY.md` |
 | **Prompt Factory** : modèles versionnés, variables dynamiques, injection des fiches et des références validées, compatibilité modèles, aperçu, rendu final | `prompts.test.ts` (25), `prompt_factory.py` |
+| **Moteur de génération** : file à états explicites, historique écrit par la base, baux, idempotence, reprise sans doublon, erreurs temporaires/définitives, tâches bloquées, annulation, relance | `generations.test.ts` (43) |
+| Reprise après **vrai** redémarrage du backend (SIGKILL pendant une tâche, pendant l'envoi ; SIGTERM ; 8 tâches et 2 arrêts) : 1 exécution, 1 résultat, 1 coût | `restart.test.ts` (4) |
+| Budgets compte / projet / épisode, réel ≠ simulé, blocage, dépassement confirmé, 10 lancements simultanés | `generations.test.ts` |
+| Production Room + coûts et budgets, même application téléphone et Chrome PC | `generations.py` |
 
 ## Migrations
 | Fichier | Contenu |
@@ -35,21 +39,22 @@
 | `0003_world_builder_scenes` | 13 tables (décors, variantes, angles, objets, références de décor, liens projets/épisodes, séquences, scènes, personnages et références de scène) + clés composées ajoutées au Character Vault |
 | `0004_providers_hub` | 3 tables (comptes fournisseurs, clés chiffrées, catalogue) — ajouts uniquement |
 | `0005_prompt_factory` | 2 tables (modèles de prompts, versions) — ajouts uniquement |
+| `0006_generation_engine` | 7 tables (demandes, tentatives, historique, résultats, coûts, budgets, dépassements) + déclencheurs — ajouts uniquement |
 
-Vérifiées : base vide → 0003, et **mise à niveau d'une vraie sauvegarde en 0002 avec données** → 0003 (données conservées, intégrité OK).
+Vérifiées : base vide → 0006 ; copie de la production simulée 0001 → 0006 le 13/12/2026 (données identiques, 2ᵉ exécution sans effet, production intacte, copie supprimée).
 
 ## Tests (dernier passage : 13/12/2026)
-- Backend : **162 / 162** — `api` 25 · `characters` 35 · `isolation` 9 (87 routes attaquées + 41 attaques par le corps) · `world` 27 · `providers` 30 · `leaks` 7 · `migration` 4 · `prompts` 25
-- Navigateur (format téléphone) : `mobile_flow.py` ✅ · `character_vault.py` ✅ · `world_builder.py` ✅ · `providers.py` ✅ · `prompt_factory.py` ✅
+- Backend : **210 / 210** — `api` 25 · `characters` 35 · `isolation` 10 (92 routes attaquées + 51 attaques par le corps) · `world` 27 · `providers` 30 · `leaks` 7 · `migration` 4 · `prompts` 25 · `generations` 43 · `restart` 4
+- Navigateur (format téléphone) : `mobile_flow.py` ✅ · `character_vault.py` ✅ · `world_builder.py` ✅ · `providers.py` ✅ · `prompt_factory.py` ✅ · `generations.py` ✅ (téléphone + PC)
 - Sauvegarde / restauration : ✅ (voir RECOVERY.md)
 - **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle, `drama-credentials` dans son emballage systemd/sudo (testé en direct)
-- **Aucune génération réelle, aucun appel à un fournisseur, aucun déploiement** en phases 4.1 et 4.2
+- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.3
 
 ## Restant
 - Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
 - Phase 2b : Asset Vault (tags, collections, favoris, nouvelles versions, métadonnées)
 - Phase 3 : Prompt Factory, plans (shots), export JSON/PDF du storyboard
-- 4.3 moteur (file, reprises, budgets) · 4.4–4.6 vrais adaptateurs (Cloudflare, PixVerse, Piper) · 4.7 coûts
+- 4.4–4.6 vrais adaptateurs (Cloudflare, PixVerse, Piper) · 4.7 coûts
 - Phases 5 à 8 : worker média FFmpeg, production, Final Cut, stabilisation
 - Avant mise en ligne : les 4 correctifs listés dans le dossier de préproduction (clés B2 dans backup.env, accès aux métadonnées Oracle, état « dernière sauvegarde », restauration de contrôle mensuelle)
 
@@ -65,3 +70,5 @@ Vérifiées : base vide → 0003, et **mise à niveau d'une vraie sauvegarde en 
 
 ## Écarts au cahier des charges
 - Drizzle ORM au lieu de Prisma · worker média cloud au lieu de l'agent Windows · interface mobile d'abord
+- Moteur : `quota_exhausted` traité comme définitif ; période mensuelle des budgets en UTC ; une seule devise (EUR) ; le travailleur tourne dans le processus du backend (pas de service séparé)
+- Un fournisseur réel sans idempotence ne pourra pas être repris après une réponse perdue : la tentative échoue en « résultat inconnu » (choix volontaire contre la double facturation)

@@ -98,6 +98,21 @@ Uniquement des ajouts : 1 type (`prompt_category`, 23 catégories), 2 tables. Au
 Ordre de `0005` ajusté à la main comme `0003`/`0004` ; `drizzle-kit generate` : « No schema changes ».
 Vérifiée : base vide → 0005 ; base remplie en 0003 → 0005 (`migration.test.ts`, empreintes identiques) ; copie de la production simulée 0001 → 0005 (9 tables identiques, original intact).
 
+## Moteur de génération (migration 0006, phase 4.3)
+Ajouts uniquement (7 tables, 6 types, 2 index uniques sur des tables existantes pour les clés composées) :
+| Table | Rôle |
+|---|---|
+| `generation_requests` | une demande : état, modèle, prompt rendu figé, références figées, clé d'idempotence (unique par compte), empreinte de la demande, bail, tentatives, échéance, nature du coût |
+| `generation_attempts` | une tentative : clé de soumission (unique), identifiant chez le fournisseur, nombre d'envois de la même clé, erreur |
+| `generation_events` | historique complet des transitions — **ajout seul** |
+| `generation_results` | fichiers produits → `asset_versions` (stockage adressé par contenu, pas de copie) |
+| `cost_records` | coûts estimés et réels, nature `real` / `simulated`, montant NULL si prix non communiqué — **ajout seul**, un seul coût réel par demande |
+| `budgets` | plafonds (compte / projet / épisode, mois / total, réel / simulé), un seul actif par portée |
+| `budget_overrides` | dépassements confirmés explicitement |
+
+Déclencheurs : `generation_status_guard` (transitions autorisées : queued→preparing|cancelled|failed, preparing→running|queued|failed|cancelled, running→succeeded|failed|queued|cancelled, failed→queued ; écriture automatique de l'historique) et `drama_append_only` (UPDATE / DELETE / TRUNCATE refusés, code 42501).
+Vérifiée : base vide → 0006, et copie de la production simulée 0001 → 0006 (données identiques, nouvelle exécution sans effet, production intacte).
+
 ## Tables prévues (phases suivantes)
 shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 

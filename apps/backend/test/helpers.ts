@@ -33,7 +33,7 @@ export async function setupTestEnv(env: Record<string, string> = {}, opts: { log
   const storageDir = await mkdtemp(path.join(tmpdir(), "drama-test-"));
   const config = loadConfig({
     NODE_ENV: "test", DATABASE_URL: DB_URL, STORAGE_DIR: storageDir, WEB_ORIGIN: "http://localhost:5173",
-    ALLOW_REGISTRATION: "true", CREDENTIALS_KEYRING: TEST_KEYRING, ...env,
+    ALLOW_REGISTRATION: "true", CREDENTIALS_KEYRING: TEST_KEYRING, GENERATION_WORKER: "false", ...env,
   });
   const { db, pool } = createDatabase(DB_URL);
   const app = await buildApp(config, db, { logger: false, ...(opts.logStream ? { logger: true, logStream: opts.logStream } : {}) });

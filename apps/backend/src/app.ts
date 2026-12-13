@@ -20,6 +20,8 @@ import { dashboardRoutes } from "./routes/dashboard.js";
 import { projectRoutes } from "./routes/projects.js";
 import { providerRoutes } from "./routes/providers.js";
 import { promptRoutes } from "./routes/prompts.js";
+import { generationRoutes } from "./routes/generations.js";
+import { GenerationEngine } from "./lib/engine.js";
 import { createRegistry } from "@drama/providers";
 import { loadKeyring } from "./lib/crypto.js";
 import { syncCatalog, type ProvidersContext } from "./lib/providers.js";
@@ -28,6 +30,10 @@ export interface AppContext { db: Database; storage: LocalStorage; config: AppCo
 
 declare module "fastify" {
   interface FastifyInstance {
+    /** Contexte partagé (tests : piloter le moteur de génération avec le même registre et le même trousseau). */
+    dramaContext: AppContext;
+    /** Moteur de génération démarré avec le serveur (null si GENERATION_WORKER=false). */
+    generationEngine: GenerationEngine | null;
     /** Liste des routes enregistrées (sert au test de couverture des contrôles d'accès). */
     routeList: Array<{ method: string; url: string }>;
   }
@@ -69,13 +75,13 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   await storage.init();
   // Trousseau des clés maîtresses : lu hors base. Un trousseau configuré mais invalide empêche le démarrage.
   const keyring = loadKeyring({ file: config.CREDENTIALS_KEYRING_FILE, inline: config.CREDENTIALS_KEYRING, active: config.CREDENTIALS_ACTIVE_KEY });
-  const registry = createRegistry({ simulated: config.simulatedProviders });
+  const registry = createRegistry({ simulated: config.simulatedProviders, simulatedStateDir: config.SIMULATED_PROVIDER_STATE_DIR });
   await syncCatalog(db, registry);
   const ctx: AppContext = { db, storage, config, providers: { registry, keyring } };
 
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cookie);
-  await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
+  await app.register(rateLimit, { global: true, max: config.RATE_LIMIT_PER_MIN, timeWindow: "1 minute" });
   const maxFile = Math.max(config.MAX_IMAGE_MB, config.MAX_AUDIO_MB, config.MAX_VIDEO_MB) * 1024 * 1024;
   await app.register(multipart, { limits: { files: 1, fields: 10, fileSize: maxFile, fieldSize: 10_000 } });
 
@@ -107,7 +113,12 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
       return reply.code(400).send({ error: "validation", message: "Données invalides",
         issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
     }
-    if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+    if (err instanceof HttpError) {
+      // Détails structurés autorisés (jamais de secret) : variables manquantes, budgets dépassés.
+      const extra = err as HttpError & { missing?: unknown; budgets?: unknown };
+      return reply.code(err.statusCode).send({ error: err.code, message: err.message,
+        ...(extra.missing ? { missing: extra.missing } : {}), ...(extra.budgets ? { budgets: extra.budgets } : {}) });
+    }
     const status = (err as FastifyError).statusCode ?? 500;
     if (status === 413 || (err as FastifyError).code === "FST_REQ_FILE_TOO_LARGE") {
       return reply.code(413).send({ error: "too_large", message: "Fichier trop volumineux" });
@@ -133,6 +144,21 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   await app.register(async (s) => sceneRoutes(s, ctx));
   await app.register(async (s) => providerRoutes(s, ctx));
   await app.register(async (s) => promptRoutes(s, ctx));
+  await app.register(async (s) => generationRoutes(s, ctx));
+
+  // Moteur de génération : démarré avec le serveur, arrêté proprement (étape en cours terminée) à la fermeture.
+  app.decorate("dramaContext", ctx);
+  let engine: GenerationEngine | null = null;
+  if (config.GENERATION_WORKER) {
+    engine = new GenerationEngine({
+      db, providers: ctx.providers, storage, leaseMs: config.GENERATION_LEASE_MS, pollMs: config.GENERATION_POLL_MS,
+      backoffMs: config.GENERATION_BACKOFF_MS, submitTimeoutMs: config.GENERATION_SUBMIT_TIMEOUT_MS,
+      attemptTimeoutMs: config.GENERATION_ATTEMPT_TIMEOUT_MS, tickMs: config.GENERATION_TICK_MS, log: app.log,
+    });
+    app.addHook("onReady", async () => { engine!.start(); app.log.info({ worker: engine!.workerId }, "Moteur de génération démarré"); });
+    app.addHook("onClose", async () => { await engine!.stop(); });
+  }
+  app.decorate("generationEngine", engine);
 
   return app;
 }

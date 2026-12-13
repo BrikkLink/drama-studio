@@ -52,3 +52,8 @@ CREDENTIALS_KEYRING="v1=$(openssl rand -base64 32)"   # jamais une clé de produ
 DATABASE_URL=postgresql://…/base_jetable bash tests/system/rotation_interrupt.sh 600   # kill -9 pendant une rotation, puis reprise
 sudo bash tests/system/keyring_permissions.sh                                          # droits réels root:drama 640
 ```
+
+## Moteur de génération : réglages (variables d'environnement)
+`GENERATION_WORKER` (true) · `GENERATION_LEASE_MS` (120000) · `GENERATION_POLL_MS` (3000) · `GENERATION_TICK_MS` (1000) · `GENERATION_BACKOFF_MS` ("30000,120000,600000") · `GENERATION_SUBMIT_TIMEOUT_MS` (90000, doit être < bail) · `GENERATION_ATTEMPT_TIMEOUT_MS` (15 min) · `GENERATION_DEADLINE_MS` (2 h) · `GENERATION_MAX_ATTEMPTS` (3) · `GENERATION_RATE_LIMIT_PER_MIN` (30) · `RATE_LIMIT_PER_MIN` (300) · `SIMULATED_PROVIDER_STATE_DIR` (facultatif : état du fournisseur simulé sur disque, pour les tests de redémarrage).
+Marqueurs du fournisseur simulé dans un prompt : `[[fail:code]]`, `[[fail:code:N]]`, `[[polls:N]]`, `[[hang]]`, `[[slow:MS]]`, `[[incomplete]]`, `[[corrupt]]`, `[[poll_fail:code]]`, `[[cost:X]]`, `[[async]]`.
+Tests : `generations.test.ts` (moteur, arrêts simulés à 7 points), `restart.test.ts` (vrai processus tué par SIGKILL / arrêté par SIGTERM puis relancé), `tests/e2e/generations.py` (téléphone + PC).

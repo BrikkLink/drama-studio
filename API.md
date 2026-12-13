@@ -116,3 +116,18 @@ Aucune route ne lance de génération ni ne contacte de fournisseur.
 | POST 🔒 | `/prompts/:id/archive` (`{ confirm }` si validé) · `/restore` · `/duplicate` | Archivage réversible ; duplication en brouillon |
 | POST 🔒 | `/prompts/:id/preview` | Contexte `{ versionId?, sceneId?, characterId?, outfitId?, expressionId?, environmentId?, variantId?, angleId?, projectId?, inputs: { nom: valeur }, model? }` → texte, segments, variables manquantes, références jointes, avertissements |
 | POST 🔒 | `/prompts/:id/render` | Même contexte → `{ prompt }` complet ; 422 `missing_variables` (variables nommées) ; 400 version rejetée |
+
+## Moteur de génération (phase 4.3)
+Toutes les réponses : `Cache-Control: no-store`. Seuls les fournisseurs simulés sont actifs.
+| Méthode | Route | Rôle |
+|---|---|---|
+| POST | `/api/generations/estimate` | estimation + état des budgets ; ne crée rien |
+| POST | `/api/generations` | lance (`templateId`, `model`, contexte du prompt, `idempotencyKey`, `confirmBudgetOverride?`). Même clé + même demande → 200 avec l'existante ; même clé + demande différente → 409 `idempotency_conflict` ; budget dépassé → 409 `budget_exceeded` (+ `budgets`) ; variable manquante → 422 `missing_variables`. Limite : 30 / min |
+| GET | `/api/generations` | liste (filtres `status`, `projectId`, `episodeId`, `templateId`, `limit`) |
+| GET | `/api/generations/:id` | détail : tentatives, historique, résultats, coûts |
+| POST | `/api/generations/:id/cancel` | annulation (idempotente) ; en cours chez le fournisseur → annulée là aussi |
+| POST | `/api/generations/:id/retry` | relance d'une génération échouée (`confirmBudgetOverride?`), budget revérifié |
+| GET / POST | `/api/budgets` | liste / création |
+| PATCH | `/api/budgets/:id` | changer le plafond |
+| POST | `/api/budgets/:id/archive` | archiver (l'historique des coûts reste) |
+| GET | `/api/costs/summary` | coûts réels et simulés **séparés** (`projectId?`, `episodeId?`) |
