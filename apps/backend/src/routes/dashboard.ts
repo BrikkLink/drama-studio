@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
-  activityLogs, and, assetVersions, assets, count, desc, eq, isNull, projects, sql,
+  activityLogs, and, assetVersions, assets, characters, count, desc, episodes, eq, isNull, projects, seasons, sql,
 } from "@drama/database";
 import type { DashboardStats } from "@drama/shared";
 import type { AppContext } from "../app.js";
@@ -12,7 +12,7 @@ export async function dashboardRoutes(app: FastifyInstance, { db }: AppContext) 
     const user = currentUser(req);
     const live = (t: typeof assets | typeof projects) => and(eq(t.ownerId, user.id), isNull(t.archivedAt));
 
-    const [[p], [a], [s], recent, activity] = await Promise.all([
+    const [[p], [a], [s], recent, activity, [c], [e]] = await Promise.all([
       db.select({ n: count() }).from(projects).where(live(projects)),
       db.select({ n: count() }).from(assets).where(live(assets)),
       db.select({ bytes: sql<string>`coalesce(sum(${assetVersions.sizeBytes}), 0)` })
@@ -21,11 +21,17 @@ export async function dashboardRoutes(app: FastifyInstance, { db }: AppContext) 
         .from(assets).where(live(assets)).orderBy(desc(assets.createdAt)).limit(6),
       db.select({ id: activityLogs.id, action: activityLogs.action, createdAt: activityLogs.createdAt, meta: activityLogs.meta })
         .from(activityLogs).where(eq(activityLogs.userId, user.id)).orderBy(desc(activityLogs.createdAt)).limit(10),
+      db.select({ n: count() }).from(characters).where(and(eq(characters.ownerId, user.id), isNull(characters.archivedAt))),
+      db.select({ n: count() }).from(episodes)
+        .innerJoin(seasons, eq(seasons.id, episodes.seasonId)).innerJoin(projects, eq(projects.id, seasons.projectId))
+        .where(and(eq(projects.ownerId, user.id), isNull(projects.archivedAt), isNull(episodes.archivedAt))),
     ]);
 
     return {
       projects: p?.n ?? 0,
       assets: a?.n ?? 0,
+      characters: c?.n ?? 0,
+      episodes: e?.n ?? 0,
       storageBytes: Number(s?.bytes ?? 0),
       recentAssets: recent.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
       recentActivity: activity.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),

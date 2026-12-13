@@ -15,6 +15,13 @@
       "when": 1797178065972,
       "tag": "0001_passkeys",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797179249735,
+      "tag": "0002_character_vault",
+      "breakpoints": true
     }
   ]
 }

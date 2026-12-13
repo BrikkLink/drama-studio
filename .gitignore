@@ -7,3 +7,4 @@ dist/
 storage/
 coverage/
 *.log
+__pycache__/

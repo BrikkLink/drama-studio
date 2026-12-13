@@ -10,6 +10,8 @@ import { SESSION_COOKIE, resolveSession, setSessionCookie } from "./lib/auth.js"
 import { HttpError } from "./lib/errors.js";
 import { LocalStorage } from "./lib/storage.js";
 import { assetRoutes } from "./routes/assets.js";
+import { characterRoutes } from "./routes/characters.js";
+import { episodeRoutes } from "./routes/episodes.js";
 import { authRoutes } from "./routes/auth.js";
 import { passkeyRoutes } from "./routes/passkeys.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
@@ -87,6 +89,8 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   await app.register(async (s) => projectRoutes(s, ctx));
   await app.register(async (s) => assetRoutes(s, ctx));
   await app.register(async (s) => dashboardRoutes(s, ctx));
+  await app.register(async (s) => characterRoutes(s, ctx));
+  await app.register(async (s) => episodeRoutes(s, ctx));
 
   return app;
 }
