@@ -70,3 +70,9 @@ Tests : `generations.test.ts` (moteur, arrêts simulés à 7 points), `restart.t
 - Faux PixVerse (`startFakePixverse` dans `apps/backend/test/fake-provider-servers.ts`) — marqueurs dans le prompt : `#err:CODE`, `#http500`, `#hangup`, `#noid`, `#slow:MS`, `#polls:N`, `#moderation`, `#fail8`, `#nourl`, `#badhost`, `#notvideo`, `#hang`, `#pollerr:CODE`. Il rend de vraies vidéos MP4 (ffmpeg) au bon format et à la bonne durée.
 - Navigateur : `npx tsx tests/e2e/fake_servers.mts 4555 4556 4557` (ou `E2E_REAL_FAKES=1 bash tests/e2e/dev-stack.sh`), puis `python3 tests/e2e/video.py http://localhost:4173 <code>`.
 - Tests : `pixverse.test.ts` (33), `tests/e2e/video.py` (téléphone + PC).
+
+## Phase 4.5 bis
+- Téléchargements en cours : `<STORAGE_DIR>/downloads` (créé au besoin, droits 700/600), nettoyé au démarrage du travailleur (fichiers > 24 h).
+- Faux PixVerse, marqueurs ajoutés : `#cut:N` (`#cuts:K`) coupe le téléchargement après N octets, `#changed` change le contenu après une coupure, `#noetag`, `#norange`, `#bigvideo` (64 Mo sans Content-Length). `pv.downloads` liste chaque requête (Range, If-Range, statut, octets envoyés).
+- Fournisseur simulé, marqueurs ajoutés : `[[charge:X]]` (débit annoncé à l'acceptation), `[[nocancel]]` (annulation non confirmée), `[[after_cancel:failed]]`.
+- Tests : `cancel-refunds.test.ts` (12), `pixverse.test.ts` (46), `tests/e2e/video.py` (annulation observée + remboursement, téléphone + PC).

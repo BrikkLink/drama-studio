@@ -130,6 +130,7 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "POST /api/generations/:id/cancel": { url: `/api/generations/${a.generation}/cancel` },
     "POST /api/generations/:id/retry": { url: `/api/generations/${a.generation}/retry`, body: { confirmBudgetOverride: true } },
     "POST /api/generations/:id/resolve-unknown": { url: `/api/generations/${a.generation}/resolve-unknown`, body: { decision: "not_executed" } },
+    "POST /api/costs/:id/refund": { url: `/api/costs/${a.cost}/refund`, body: { decision: "refused" } },
     "PATCH /api/budgets/:id": { url: `/api/budgets/${a.budget}`, body: { limitAmount: 999 } },
     "POST /api/budgets/:id/archive": { url: `/api/budgets/${a.budget}/archive` },
   };
@@ -258,6 +259,7 @@ beforeAll(async () => {
     const gen = await call(cookie, "POST", "/api/generations", { templateId: store.genPrompt, model: "simulated-image/image-free", characterId: store.character, idempotencyKey: `cle-generation-${who}` });
     if (gen.statusCode !== 201) throw new Error(`génération ${who} : ${gen.body}`);
     store.generation = gen.json().generation.id;
+    store.cost = (await call(cookie, "GET", `/api/generations/${store.generation}`)).json().generation.costs[0].id;
     store.budget = (await call(cookie, "POST", "/api/budgets", { scope: "project", projectId: store.project, period: "month", nature: "simulated", limitAmount: 50 })).json().budget.id;
   }
   // Passkey de A, insérée directement (la création réelle exige un authentificateur, testée en E2E).

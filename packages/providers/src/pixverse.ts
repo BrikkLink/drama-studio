@@ -13,10 +13,21 @@
  *    7 refus de modération, 8 échec ; ErrCode ≠ 0 = erreur même en HTTP 200
  *  - GET /openapi/v2/account/balance : lecture seule, ne crée aucune tâche (vérification de la clé)
  *  - tarifs V6 (son coupé) : 5 / 7 / 9 / 18 crédits par seconde en 360p / 540p / 720p / 1080p ; 225 crédits = 1 $
+ *
+ * Revérifié le 14/12/2026 (phase 4.5 bis) :
+ *  - CONTRADICTION dans la doc officielle : la page « Quick Start » dit que l'Ai-trace-id n'est PAS une clé d'idempotence
+ *    (« Reusing it may create another task »), la page « PixVerse-api-llm.txt » dit que le réutiliser renvoie le résultat
+ *    précédent. On retient la version PRUDENTE (aucune idempotence) tant que PixVerse ne l'a pas clarifié.
+ *  - Hôte des vidéos NON documenté par PixVerse (son exemple utilise « media.example.com ») ; les exemples officiels de
+ *    Cloudflare pour les modèles PixVerse montrent « media.pixverse.ai ». → hypothèse, téléchargement limité à *.pixverse.ai.
+ *  - Aucune route d'annulation documentée → supportsCancel = false.
+ *  - Remboursement : « pour une tâche échouée, vérifier l'écriture de remboursement et le solde rétabli ; les remboursements
+ *    peuvent être différés ; le relevé du compte fait foi ». Le relevé d'usage (POST /openapi/v2/account/billing/usage-detail)
+ *    ne documente que des débits (event_type « consume ») → un remboursement ne peut être confirmé QUE par l'utilisateur.
  */
 import { randomUUID } from "node:crypto";
 import { providerError } from "./errors.js";
-import { call, classifyNetworkError, classifyStatus, fail, readLimited, safeJson, ProviderFailure, type HttpDeps } from "./http.js";
+import { call, classifyNetworkError, classifyStatus, discardDownloadFiles, downloadToFile, fail, readLimited, safeJson, ProviderFailure, type HttpDeps } from "./http.js";
 import type {
   Credential, GenerationInput, GenerationProvider, HealthStatus, ModelSpec, PollResult, ProviderError, SubmitResult, VideoParams, VideoResolution,
 } from "./types.js";
@@ -101,19 +112,20 @@ export function createPixverseProvider(deps: HttpDeps & { minPollIntervalSec?: n
     return id;
   }
 
-  /** Télécharge le résultat SEULEMENT depuis un hôte PixVerse en HTTPS (l'URL vient d'une réponse distante). */
-  async function download(url: unknown): Promise<Uint8Array> {
+  /**
+   * Télécharge le résultat SEULEMENT depuis un hôte PixVerse en HTTPS (l'URL vient d'une réponse distante), EN FLUX vers
+   * un fichier temporaire, avec reprise après coupure (phase 4.5 bis). Aucune vidéo n'est gardée en mémoire.
+   */
+  async function download(url: unknown, remoteJobId: string) {
     let u: URL;
     try { u = new URL(String(url)); } catch { throw fail("result_download_failed", "executed"); }
     if (u.protocol !== "https:" || u.username || u.password || u.port || !MEDIA_HOST_SUFFIXES.some((s) => u.hostname.endsWith(s))) {
-      // Sécurité : adresse hors des hôtes PixVerse → refus DÉFINITIF (la vidéo a été générée : coût présumé).
-      throw new ProviderFailure({ ...providerError("invalid_result", undefined, "executed"), retryable: false, message: "Adresse du résultat refusée (hôte non autorisé)" });
+      // Sécurité : adresse hors des hôtes PixVerse → refus DÉFINITIF (la vidéo a été générée : coût dû). Seul le NOM d'hôte
+      // est indiqué (l'URL complète peut contenir une signature) : il servira à corriger la liste lors du premier vrai test.
+      const host = /^[a-z0-9.-]{1,253}$/i.test(u.hostname) ? u.hostname : "?";
+      throw new ProviderFailure({ ...providerError("invalid_result", undefined, "executed"), retryable: false, message: `Adresse du résultat refusée : hôte « ${host} » non autorisé (hôtes acceptés : *.pixverse.ai)` });
     }
-    const res = await call(deps, u.toString(), { method: "GET" });
-    if (!res.ok) { await res.body?.cancel(); throw fail("result_download_failed", "executed"); }
-    const bytes = await readLimited(res, deps.maxResponseBytes);
-    if (bytes.byteLength === 0) throw fail("incomplete_result", "executed");
-    return bytes;
+    return downloadToFile(deps, u.toString(), `pixverse-${remoteJobId}`);
   }
 
   const provider: GenerationProvider = {
@@ -121,24 +133,33 @@ export function createPixverseProvider(deps: HttpDeps & { minPollIntervalSec?: n
       id: "pixverse", label: "PixVerse", kinds: ["video"], auth: "api_key", simulated: false, models: [model],
       credentialFields: [{ name: "apiKey", label: "Clé API PixVerse", secret: true, pattern: "^[A-Za-z0-9_-]{16,200}$", help: "Clé créée dans la console de la plateforme API PixVerse" }],
       supportsIdempotency: false, supportsCancel: false,
+      // Débit à la création (Resp.credits) ; tâche échouée : remboursement POSSIBLE, à confirmer dans le relevé.
+      billing: { chargedAtSubmit: true, failedTaskRefund: "possible", refundConfirmation: "manual" },
       capabilities: { async: true, referenceImages: true, progress: false, reportsActualCost: true, freeConnectionCheck: true },
       limits: {
         maxPromptChars: MAX_TEXT_PROMPT, maxOutputsPerRequest: 1, requestsPerMinute: null,
         freeAllocation: null, requestTimeoutSec: Math.round(deps.timeoutMs / 1000), maxResultBytes: deps.maxResponseBytes,
         minPollIntervalSec: deps.minPollIntervalSec ?? 3,
       },
-      network: { hosts: ["app-api.pixverse.ai", "*.pixverse.ai (téléchargement du résultat)"] },
+      network: { hosts: ["app-api.pixverse.ai", "*.pixverse.ai (téléchargement du résultat — hôte exact non documenté par PixVerse)"] },
       usageTerms: "Conditions de la plateforme API PixVerse (à relire avant tout usage commercial) ; crédits prépayés, le relevé du compte fait foi",
       notes: [
         "Pas d'idempotence (Ai-trace-id n'en est pas une) : une réponse perdue à la création donne « résultat inconnu », jamais un renvoi automatique",
         "Image → vidéo : la 1re image de référence VALIDÉE est envoyée (copie), jamais modifiée ; le format suit cette image",
         "Le nombre de tâches simultanées dépend de l'offre du compte (code 500044 si dépassé : nouvel essai plus tard)",
-        "Échec (statut 8) ou refus de modération (7) : remboursement à vérifier dans le relevé ; aucun coût compté par le studio",
+        "Échec (statut 8) ou refus de modération (7) : le débit annoncé reste compté ; remboursement « inconnu » tant que tu ne l'as pas constaté dans le relevé PixVerse",
+        "Pas d'annulation chez PixVerse : annuler arrête le suivi local, le studio observe ensuite la tâche (lecture seule) pour savoir si elle s'est terminée et a été facturée",
+        "Vidéos téléchargées en flux sur disque, avec reprise après coupure (jamais entières en mémoire)",
       ],
       evidence: {
         confirmed: [
           { fact: "Base https://app-api.pixverse.ai, en-têtes API-KEY et Ai-trace-id (UUID neuf à chaque requête)", source: `${DOCS}/quick-start-2394985m0`, checkedAt: CHECKED },
-          { fact: "Ai-trace-id n'est PAS une clé d'idempotence ; le réutiliser peut créer une autre tâche", source: `${DOCS}/quick-start-2394985m0`, checkedAt: CHECKED },
+          { fact: "Quick Start : Ai-trace-id n'est PAS une clé d'idempotence ; le réutiliser peut créer une autre tâche ; avant de renvoyer, vérifier si la 1re requête a donné un identifiant de tâche", source: `${DOCS}/quick-start-2394985m0`, checkedAt: CHECKED },
+          { fact: "CONTRADICTION : la page llm.txt dit au contraire que réutiliser l'Ai-trace-id renvoie le résultat précédent — le studio retient la version prudente (aucune idempotence)", source: `${DOCS}/pixverse-api-llm-txt-2109771m0`, checkedAt: CHECKED },
+          { fact: "Résultat : « Resp.url contient l'URL finale de la vidéo » ; l'exemple officiel utilise un hôte fictif (media.example.com) : l'hôte réel n'est PAS documenté", source: `${DOCS}/query-task-status-43051212e0`, checkedAt: CHECKED },
+          { fact: "Aucune route d'annulation de tâche n'est documentée (ni dans la référence API, ni dans llm.txt)", source: `${DOCS}/pixverse-api-llm-txt-2109771m0`, checkedAt: CHECKED },
+          { fact: "Tâche échouée : vérifier l'écriture de remboursement et le solde rétabli ; les remboursements peuvent être différés ; le relevé du compte fait foi ; Resp.credits sert à l'estimation et au rapprochement préliminaire", source: `${DOCS}/pixverse-api-pricing-2394995m0`, checkedAt: CHECKED },
+          { fact: "Relevé d'usage : POST /openapi/v2/account/billing/usage-detail (record_id, video_id, event_type, credits, created_at) ; seul event_type « consume » apparaît dans l'exemple", source: `${DOCS}/usage-deduction-query-41209884e0`, checkedAt: CHECKED },
           { fact: "Texte → vidéo : POST /openapi/v2/video/text/generate, prompt ≤ 5000, durée 1–15 s, qualité 360p/540p/720p/1080p, formats 16:9, 9:16, 4:3, 3:4, 1:1, 2:3, 3:2, 21:9", source: `${DOCS}/text-to-video-13016634e0`, checkedAt: CHECKED },
           { fact: "Image → vidéo : envoi POST /openapi/v2/image/upload (JPEG/PNG/WebP < 20 Mo, ≤ 10 000 px) puis POST /openapi/v2/video/img/generate avec img_id ; prompt ≤ 2048 ; V6 : 1–15 s", source: `${DOCS}/image-to-video-and-video-templates-13016633e0`, checkedAt: CHECKED },
           { fact: "Suivi : GET /openapi/v2/video/result/{video_id}, statut 1 terminé, 5 en cours (toutes les 3–5 s), 7 modération, 8 échec ; ErrCode ≠ 0 = erreur même en HTTP 200", source: `${DOCS}/query-task-status-43051212e0`, checkedAt: CHECKED },
@@ -147,7 +168,10 @@ export function createPixverseProvider(deps: HttpDeps & { minPollIntervalSec?: n
           { fact: "Solde : GET /openapi/v2/account/balance, lecture seule, ne crée aucune tâche", source: `${DOCS}/get-account-balance-13778057e0`, checkedAt: CHECKED },
         ],
         assumptions: [
-          "Hôte de téléchargement des vidéos : supposé sous *.pixverse.ai (non documenté) ; une autre adresse est refusée par sécurité",
+          "Hôte de téléchargement des vidéos : « media.pixverse.ai » vu dans les exemples officiels de CLOUDFLARE pour les modèles PixVerse, pas dans la doc de l'API PixVerse ; le studio accepte *.pixverse.ai et refuse toute autre adresse (refus affiché avec le nom d'hôte)",
+          "Le serveur des vidéos répond sans redirection et accepte la reprise (Range + ETag) ; sinon le téléchargement repart de zéro à chaque coupure",
+          "Le débit a lieu dès la création (déduit de « solde rétabli » après un échec) ; un refus de modération (statut 7) est traité comme un échec (débit possible, remboursement à confirmer)",
+          "Le type d'écriture « remboursement » du relevé d'usage n'est pas documenté : aucune confirmation automatique",
           "Format de la clé API (16 à 200 caractères alphanumériques) : non documenté",
           "Le format de sortie en image → vidéo suit l'image envoyée (le paramètre aspect_ratio n'existe pas pour cet appel)",
           "Offres gratuites, promotions et forfaits peuvent rendre le coût réel inférieur au tarif publié",
@@ -218,13 +242,17 @@ export function createPixverseProvider(deps: HttpDeps & { minPollIntervalSec?: n
         if (status === 8) return { state: "failed", error: providerError("provider_5xx") };
         if (status !== 1) return { state: "failed", error: providerError("unknown") };
         if (!body?.Resp?.url) return { state: "failed", error: providerError("incomplete_result") };
-        const bytes = await download(body.Resp.url);
-        return { state: "done", files: [{ mime: "video/mp4", bytes }] };
+        const file = await download(body.Resp.url, remoteJobId);
+        return { state: "done", files: [{ mime: "video/mp4", path: file.path, size: file.size }] };
       } catch (e) {
         if (e instanceof ProviderFailure) return { state: "failed", error: e.error }; // téléchargement : la vidéo existe (exécutée)
         // Lecture de l'état impossible (réseau) : simple lecture, sans effet chez le fournisseur → on réinterrogera.
         return { state: "failed", error: { ...providerError("result_download_failed"), message: "Interrogation impossible pour le moment" } };
       }
+    },
+
+    async discardDownload(remoteJobId: string) {
+      if (/^\d{1,20}$/.test(remoteJobId)) await discardDownloadFiles(deps.downloadDir, `pixverse-${remoteJobId}`);
     },
 
     classifyError(err: unknown) { return err instanceof ProviderFailure ? err.error : classifyNetworkError(err); },

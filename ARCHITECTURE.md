@@ -144,13 +144,34 @@ La base impose que la nature d'un coût soit celle de sa demande (clé étrangè
 L'application ne parle jamais le vocabulaire d'un fournisseur vidéo. Une demande vidéo porte des options **neutres** : `duration_sec`, `resolution` (360p…1080p), `aspect_ratio` (9:16, 16:9, 1:1…) et `video_mode` (`text` = depuis le prompt seul, `image` = depuis l'image de référence validée prioritaire). Chaque modèle vidéo déclare ce qu'il accepte (`ModelSpec.video` : durées, résolutions, formats, modes, valeurs par défaut, et si le format est imposé par l'image) ; l'API refuse une option hors de cette déclaration **avant** toute tâche (400 `video_duration`, `video_resolution`, `video_aspect`, `video_mode`, `no_start_image`). C'est l'adaptateur qui traduit (`pixverseOptions`) : changer de fournisseur vidéo = écrire un autre adaptateur avec sa déclaration, sans toucher au moteur, à l'API ni à l'interface. Le fournisseur simulé déclare lui aussi des options vidéo, ce qui prouve que le circuit n'est pas propre à PixVerse.
 
 ### PixVerse
+- **Revérifié le 14/12/2026 (4.5 bis)** : endpoints `app-api.pixverse.ai/openapi/v2/…` confirmés ; **contradiction** dans la doc officielle sur l'`Ai-trace-id` (« Quick Start » : pas une clé d'idempotence ; « llm.txt » : le réutiliser renvoie le résultat précédent) → le studio garde la version prudente (aucune idempotence) ; **hôte des vidéos non documenté par PixVerse** (exemple fictif `media.example.com`) — `media.pixverse.ai` n'apparaît que dans les exemples officiels de **Cloudflare** : c'est une hypothèse, affichée comme telle ; aucune route d'annulation documentée.
 - Texte → vidéo : `POST /openapi/v2/video/text/generate`. Image → vidéo : envoi de l'image (`/openapi/v2/image/upload`, multipart) puis `/openapi/v2/video/img/generate` ; le format suit alors l'image (pas d'`aspect_ratio` chez PixVerse).
 - L'image envoyée est **l'octet près** la version validée stockée (instantané pris à la création de la demande) ; elle n'est jamais modifiée ni remplacée.
 - Suivi : `GET /openapi/v2/video/result/{id}` (5 en cours, 1 terminé, 7 modération, 8 échec). Le moteur respecte un intervalle minimal déclaré par l'adaptateur (`limits.minPollIntervalSec`) ; une tâche longue reste en « En cours » avec ses interrogations, sans bloquer le travailleur.
 - `Ai-trace-id` n'est **pas** une clé d'idempotence (confirmé par la documentation) → `supportsIdempotency: false` : toute réponse perdue à l'envoi donne « résultat inconnu ».
 - Pas d'annulation côté PixVerse (`supportsCancel: false`) : annuler chez nous arrête le suivi, le fournisseur peut finir et facturer.
-- Téléchargement accepté seulement en HTTPS sur un hôte `*.pixverse.ai` (sinon refus, issue « exécutée », coût présumé). Une coupure pendant le téléchargement → nouvelle interrogation de la **même** tâche, jamais une nouvelle génération.
+- Téléchargement accepté seulement en HTTPS sur un hôte `*.pixverse.ai` (sinon refus définitif, message avec le **nom d'hôte seul**, débit annoncé compté). Une coupure pendant le téléchargement → nouvelle interrogation de la **même** tâche, jamais une nouvelle génération.
 - Coût : le coût annoncé par PixVerse à la création (`credits`) est enregistré sur la tentative (`reported_cost`) et devient le coût constaté à la fin ; à défaut, l'estimation publiée.
 
 ### Ce que la vidéo ne fait pas en 4.5
 Pas de montage, pas de son, pas d'enchaînement de plans : chaque vidéo est un asset brouillon dans l'Asset Vault, comme une image.
+
+## Phase 4.5 bis — téléchargements, annulation, remboursements
+
+### Téléchargement des vidéos en flux, avec reprise
+`downloadToFile` (packages/providers/src/http.ts) écrit les octets directement sur disque (`<STORAGE_DIR>/downloads/<fournisseur>-<tâche>.part`) : la mémoire utilisée ne dépend pas de la taille de la vidéo (test : 64 Mo reçus, pic < 40 Mo faux serveur compris). Taille maximale contrôlée pendant la lecture. Coupure → la partie reçue est gardée ; l'essai suivant demande `Range: bytes=N-` avec `If-Range: <ETag>` et n'accepte la reprise que sur une réponse 206 dont le `Content-Range` commence exactement à N et dont l'ETag est inchangé ; sinon tout repart de zéro (jamais deux contenus mélangés ; pas d'ETag = pas de reprise). Fichier complet renommé `.done` (retrouvé après un redémarrage, sans retélécharger). Le moteur l'importe en flux par le circuit Asset Vault puis le supprime ; les fichiers abandonnés de plus de 24 h sont nettoyés au démarrage du travailleur.
+
+### Annulation : issue précise (`generation_requests.cancel_state`)
+| État | Sens | Coût |
+|---|---|---|
+| `before_submit` | annulée avant tout envoi | aucun |
+| `remote_cancelled` | annulation **confirmée** par le fournisseur | débit annoncé gardé, remboursement « inconnu » |
+| `watching` | suivi arrêté pour l'utilisateur ; le fournisseur ne sait pas annuler (PixVerse) : le moteur **observe** sa tâche en lecture seule jusqu'à `watch_until` | estimation encore engagée |
+| `completed_after_cancel` | le fournisseur a terminé malgré l'annulation | coût dû ; vidéo gardée en brouillon (`completedAfterCancel`) |
+| `failed_after_cancel` | le fournisseur a échoué après l'annulation | débit annoncé gardé, remboursement « inconnu » |
+| `remote_unknown` | issue impossible à connaître | « résultat inconnu » : tranchable (exécutée / non), **jamais relançable** |
+
+Une tâche bloquée chez un fournisseur sans annulation confirmée n'est plus relancée automatiquement au délai : « résultat inconnu » (sinon deux exécutions possibles). Chaque évolution de l'issue est inscrite dans l'historique (ajout seul).
+
+### Remboursements (`refund_records`, ajout seul)
+Chaque fournisseur déclare sa facturation (`billing` : débit à l'acceptation, remboursement possible / jamais / sans objet, confirmation manuelle). Débit annoncé + échec après acceptation → coût réel « rapporté » + remboursement **inconnu**. Coût net = coût − remboursement **confirmé** ; un remboursement inconnu n'est jamais déduit (budgets, résumé, fiche). Seul l'utilisateur confirme (« remboursement constaté : montant » ou « aucun ») : aucun fournisseur ne documente de confirmation automatique (le relevé PixVerse ne montre que des débits). La base impose : coût réel chiffré du même compte et de la même génération, même devise, montant ≤ coût, état final définitif, ni modification ni suppression.

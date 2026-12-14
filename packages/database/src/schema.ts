@@ -719,6 +719,19 @@ export const generationRequests = pgTable("generation_requests", {
   /** not_executed (rien n'a tourné) · executed (a tourné, résultat perdu, coût confirmé) · resubmitted (relancée, risque de doublon accepté). */
   unknownResolution: text("unknown_resolution"),
   unknownResolvedAt: ts("unknown_resolved_at"),
+  /**
+   * Phase 4.5 bis — issue précise d'une annulation (status = cancelled) :
+   *  before_submit          rien n'a été envoyé au fournisseur (aucun coût possible) ;
+   *  remote_cancelled       annulation RÉELLE confirmée par le fournisseur ;
+   *  watching               suivi local arrêté, la tâche distante continue peut-être : le moteur l'OBSERVE en lecture seule ;
+   *  completed_after_cancel le fournisseur a terminé malgré l'annulation locale (coût dû, résultat gardé en brouillon) ;
+   *  failed_after_cancel    le fournisseur a échoué ou refusé après l'annulation locale ;
+   *  remote_unknown         impossible de savoir ce qu'est devenue la tâche distante (à trancher par l'utilisateur).
+   * NULL pour les annulations antérieures à cette phase (issue distante non suivie).
+   */
+  cancelState: text("cancel_state"),
+  /** Fin de l'observation d'une tâche distante après annulation locale (cancel_state = watching). */
+  watchUntil: ts("watch_until"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   startedAt: ts("started_at"),
@@ -738,6 +751,8 @@ export const generationRequests = pgTable("generation_requests", {
   check("generation_requests_attempts", sql`${t.attemptCount} between 0 and 50 and ${t.maxAttempts} between 1 and 10 and ${t.manualRetries} between 0 and 20`),
   check("generation_requests_idem_format", sql`char_length(${t.idempotencyKey}) between 8 and 128`),
   check("generation_requests_prompt_len", sql`char_length(${t.renderedPrompt}) between 1 and 20000`),
+  check("generation_requests_cancel_state", sql`${t.cancelState} is null or (${t.status} = 'cancelled' and ${t.cancelState} in ('before_submit','remote_cancelled','watching','completed_after_cancel','failed_after_cancel','remote_unknown'))`),
+  check("generation_requests_watch_until", sql`(${t.cancelState} = 'watching') = (${t.watchUntil} is not null)`),
   check("generation_requests_unknown_resolution", sql`(${t.unknownResolution} is null or (${t.outcomeUnknown} and ${t.unknownResolution} in ('not_executed','executed','resubmitted')))
     and ((${t.unknownResolution} is null) = (${t.unknownResolvedAt} is null))`),
 ]);
@@ -828,12 +843,46 @@ export const costRecords = pgTable("cost_records", {
   // Phase 4.4 : la nature d'un coût est CELLE de sa demande (réel ↔ simulé), imposée par la base.
   foreignKey({ name: "cost_records_same_nature_fk", columns: [t.requestId, t.nature], foreignColumns: [generationRequests.id, generationRequests.costNature] }).onDelete("restrict"),
   uniqueIndex("cost_records_one_estimate").on(t.requestId).where(sql`${t.type} = 'estimated'`),
+  uniqueIndex("cost_records_id_request_owner_uq").on(t.id, t.requestId, t.ownerId),
   uniqueIndex("cost_records_one_actual_per_attempt").on(t.attemptId).where(sql`${t.type} = 'actual'`),
   index("cost_records_owner_idx").on(t.ownerId, t.nature, t.createdAt),
   check("cost_records_amount_pos", sql`${t.amount} is null or ${t.amount} >= 0`),
   check("cost_records_actual_has_attempt", sql`(${t.type} = 'actual') = (${t.attemptId} is not null)`),
   check("cost_records_source", sql`${t.source} in ('published','reported','unknown','presumed','confirmed')`),
   check("cost_records_currency", sql`${t.currency} in ('EUR','USD')`),
+]);
+
+/**
+ * Phase 4.5 bis — remboursements, en AJOUT SEUL. Chaque ligne est un nouvel état du remboursement d'un coût réel :
+ *  unknown   remboursement possible mais NON confirmé (jamais déduit) ;
+ *  confirmed remboursement constaté (montant ≤ coût, même devise) → seul cas qui réduit le coût net ;
+ *  refused   constaté qu'il n'y a pas de remboursement.
+ * Un état final (confirmed / refused) ne peut plus être suivi d'un autre (contrôlé par la base).
+ */
+export const refundRecords = pgTable("refund_records", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),
+  ownerId: uuid("owner_id").notNull(),
+  requestId: uuid("request_id").notNull(),
+  costRecordId: uuid("cost_record_id").notNull(),
+  nature: costNature("nature").notNull(),
+  status: text("status").notNull(),
+  amount: costMoney("amount"),
+  currency: char("currency", { length: 3 }).notNull(),
+  /** provider_policy : ouvert par le moteur (le fournisseur peut rembourser) · user : constaté par l'utilisateur · simulated : fournisseur simulé. */
+  source: text("source").notNull(),
+  note: text("note"),
+  createdAt: createdAt(),
+}, (t) => [
+  foreignKey({ name: "refund_records_cost_fk", columns: [t.costRecordId, t.requestId, t.ownerId], foreignColumns: [costRecords.id, costRecords.requestId, costRecords.ownerId] }).onDelete("restrict"),
+  foreignKey({ name: "refund_records_same_nature_fk", columns: [t.requestId, t.nature], foreignColumns: [generationRequests.id, generationRequests.costNature] }).onDelete("restrict"),
+  index("refund_records_cost_idx").on(t.costRecordId, t.seq),
+  index("refund_records_owner_idx").on(t.ownerId, t.nature),
+  check("refund_records_status", sql`${t.status} in ('unknown','confirmed','refused')`),
+  check("refund_records_amount", sql`(${t.status} = 'confirmed') = (${t.amount} is not null) and (${t.amount} is null or ${t.amount} > 0)`),
+  check("refund_records_source", sql`${t.source} in ('provider_policy','user','simulated')`),
+  check("refund_records_currency", sql`${t.currency} in ('EUR','USD')`),
+  check("refund_records_note", sql`${t.note} is null or char_length(${t.note}) <= 500`),
 ]);
 
 /** Plafonds de dépense. Un budget « real » ne compte que les coûts réels ; « simulated » que les simulés. */

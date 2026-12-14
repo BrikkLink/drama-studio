@@ -36,6 +36,8 @@ export function createHuggingFaceProvider(deps: HttpDeps): GenerationProvider {
       id: "huggingface", label: "Hugging Face Inference", kinds: ["image"], auth: "api_key", simulated: false, models: [model],
       credentialFields: [{ name: "apiKey", label: "Jeton Hugging Face", secret: true, pattern: "^hf_[A-Za-z0-9]{20,80}$", help: "Jeton avec la permission « Make calls to Inference Providers »" }],
       supportsIdempotency: false, supportsCancel: false,
+      // Synchrone : rien n'est débité avant la réponse (un échec ne laisse aucun débit à rembourser).
+      billing: { chargedAtSubmit: false, failedTaskRefund: "not_applicable", refundConfirmation: "none" },
       capabilities: { async: false, referenceImages: false, progress: false, reportsActualCost: false, freeConnectionCheck: true },
       limits: {
         maxPromptChars: MAX_PROMPT, maxOutputsPerRequest: 1, requestsPerMinute: null, freeAllocation: null,

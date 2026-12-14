@@ -11,6 +11,9 @@
  *  - Phase 4.4 : un budget a une DEVISE. Seuls les coûts de cette devise sont additionnés (jamais de conversion inventée) ;
  *    une demande chiffrée dans une autre devise est traitée comme un prix inconnu → confirmation explicite.
  *  - Phase 4.4 : une demande en « résultat inconnu » non résolue reste ENGAGÉE (elle a peut-être été facturée).
+ *  - Phase 4.5 bis : une annulation dont la tâche distante est encore OBSERVÉE (ou d'issue inconnue) reste engagée.
+ *    Dépensé = coûts constatés − remboursements CONFIRMÉS. Un remboursement « inconnu » n'est jamais déduit :
+ *    il est montré à part (refundPending) et le plafond compte le coût entier.
  */
 import { sql, type Database } from "@drama/database";
 import type { BudgetCheck, CostNature } from "@drama/shared";
@@ -18,7 +21,12 @@ import type { BudgetCheck, CostNature } from "@drama/shared";
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 const n = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
 /** Demandes dont le coût est encore engagé : ouvertes, ou en « résultat inconnu » non résolu. */
-const OPEN = sql`(r.status in ('queued','preparing','running') or (r.status = 'failed' and r.outcome_unknown and r.unknown_resolution is null))`;
+export const OPEN = sql`(r.status in ('queued','preparing','running')
+  or (r.status in ('failed','cancelled') and r.outcome_unknown and r.unknown_resolution is null)
+  or (r.status = 'cancelled' and r.cancel_state = 'watching'))`;
+/** Remboursement en attente de confirmation (état « inconnu », aucun état final). */
+export const REFUND_PENDING = sql`exists (select 1 from refund_records f where f.cost_record_id = c.id and f.status = 'unknown')
+  and not exists (select 1 from refund_records f where f.cost_record_id = c.id and f.status in ('confirmed','refused'))`;
 
 export interface BudgetTarget { projectId: string | null; episodeId: string | null }
 
@@ -46,10 +54,14 @@ export async function evaluateBudgets(
     const periodStart = b.period === "month" ? sql`date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'` : sql`'-infinity'::timestamptz`;
     const scopeCost = b.scope === "user" ? sql`true` : b.scope === "project" ? sql`c.project_id = ${b.project_id}::uuid` : sql`c.episode_id = ${b.episode_id}::uuid`;
     const scopeReq = b.scope === "user" ? sql`true` : b.scope === "project" ? sql`r.project_id = ${b.project_id}::uuid` : sql`r.episode_id = ${b.episode_id}::uuid`;
-    const [agg] = (await tx.execute<{ spent: string | null; presumed: string | null; committed: string | null; unknown_open: number }>(sql`
+    const [agg] = (await tx.execute<{ spent: string | null; refunded: string | null; refund_pending: string | null; presumed: string | null; committed: string | null; unknown_open: number }>(sql`
       select
         (select sum(c.amount) from cost_records c
           where c.owner_id = ${ownerId} and c.type = 'actual' and c.source <> 'presumed' and c.nature = ${nature} and c.currency = ${b.currency} and c.created_at >= ${periodStart} and ${scopeCost}) as spent,
+        (select sum(f.amount) from refund_records f join cost_records c on c.id = f.cost_record_id
+          where f.owner_id = ${ownerId} and f.status = 'confirmed' and c.nature = ${nature} and c.currency = ${b.currency} and c.created_at >= ${periodStart} and ${scopeCost}) as refunded,
+        (select sum(c.amount) from cost_records c
+          where c.owner_id = ${ownerId} and c.type = 'actual' and c.nature = ${nature} and c.currency = ${b.currency} and c.created_at >= ${periodStart} and ${scopeCost} and ${REFUND_PENDING}) as refund_pending,
         (select sum(c.amount) from cost_records c
           where c.owner_id = ${ownerId} and c.type = 'actual' and c.source = 'presumed' and c.nature = ${nature} and c.currency = ${b.currency} and c.created_at >= ${periodStart} and ${scopeCost}) as presumed,
         (select sum(c.amount) from cost_records c join generation_requests r on r.id = c.request_id
@@ -58,7 +70,10 @@ export async function evaluateBudgets(
         (select count(*)::int from cost_records c join generation_requests r on r.id = c.request_id
           where c.owner_id = ${ownerId} and c.type = 'estimated' and c.nature = ${nature} and (c.amount is null or c.currency <> ${b.currency})
             and ${OPEN} and ${scopeReq}) as unknown_open`)).rows;
-    const spent = n(agg?.spent);
+    // Seuls les remboursements CONFIRMÉS réduisent le dépensé.
+    const refunded = n(agg?.refunded);
+    const refundPending = n(agg?.refund_pending);
+    const spent = Math.round((n(agg?.spent) - refunded) * 1e10) / 1e10;
     // Présumé (exécuté sans résultat, peut avoir été facturé) : affiché À PART, mais compté par prudence dans le plafond.
     const presumed = n(agg?.presumed);
     const committed = n(agg?.committed);
@@ -68,7 +83,7 @@ export async function evaluateBudgets(
     const projected = unknownCost ? null : Math.round((spent + presumed + committed + requested) * 1e10) / 1e10;
     out.push({
       budgetId: b.id, scope: b.scope, period: b.period, nature: b.nature, targetName: b.target_name,
-      limit, spent, presumed, committed, requested, projected, unknownCost, currency: b.currency, currencyMismatch,
+      limit, spent, refunded, refundPending, presumed, committed, requested, projected, unknownCost, currency: b.currency, currencyMismatch,
       exceeded: unknownCost || (projected !== null && projected > limit + 1e-9),
     });
   }

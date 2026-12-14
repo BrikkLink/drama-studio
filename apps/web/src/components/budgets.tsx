@@ -11,7 +11,7 @@ import { SimulatedBadge, formatMoney } from "./generation";
 
 interface BudgetView {
   id: string; scope: BudgetScope; projectId: string | null; episodeId: string | null; period: BudgetPeriod; nature: CostNature;
-  limitAmount: number; currency: string; targetName: string | null; spent: number; presumed: number; committed: number;
+  limitAmount: number; currency: string; targetName: string | null; spent: number; refunded: number; refundPending: number; presumed: number; committed: number;
 }
 type Named = { id: string; name: string };
 
@@ -38,7 +38,12 @@ export function CostsAndBudgets() {
                 <p className="font-medium">{c.nature === "real" ? "Dépenses réelles" : "Simulations"} · {c.currency}</p>
                 {c.nature === "simulated" && <SimulatedBadge />}
               </div>
-              <p className="text-2xl font-bold">{formatMoney(c.actual, c.nature, c.currency)}</p>
+              <p className="text-2xl font-bold" data-testid="cost-net">{formatMoney(c.net, c.nature, c.currency)}</p>
+              {(c.refunded > 0 || c.refundPending > 0) && (
+                <p className="text-sm text-muted" data-testid="cost-refunds">Coût initial {formatMoney(c.actual, c.nature, c.currency)}
+                  {c.refunded > 0 ? ` − remboursé (confirmé) ${formatMoney(c.refunded, c.nature, c.currency)}` : ""}</p>
+              )}
+              {c.refundPending > 0 && <p className="text-sm text-amber-300" data-testid="refund-pending">Remboursement inconnu (non déduit) sur {formatMoney(c.refundPending, c.nature, c.currency)} de coûts</p>}
               <p className="text-sm text-muted">Engagé (en cours) : {formatMoney(c.estimatedOpen, c.nature, c.currency)}</p>
               {c.presumed > 0 && <p className="text-sm text-amber-300" data-testid="presumed">+ présumé, à part (exécuté sans résultat) : {formatMoney(c.presumed, c.nature, c.currency)}</p>}
               {c.unresolvedUnknown > 0 && <p className="text-sm text-amber-300">{c.unresolvedUnknown} « résultat inconnu » à trancher (coût engagé)</p>}
@@ -72,7 +77,7 @@ export function CostsAndBudgets() {
                 <div className="mt-2 h-3 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
                   <div className={`h-full ${pct >= 100 ? "bg-red-400" : "bg-brand"}`} style={{ width: `${pct}%` }} />
                 </div>
-                <p className="mt-1 text-sm">{used.toFixed(2)} / {b.limitAmount.toFixed(2)} {b.currency === "USD" ? "$" : "€"} <span className="text-muted">(dépensé {b.spent.toFixed(2)}{b.presumed > 0 ? ` · présumé ${b.presumed.toFixed(2)}` : ""} · engagé {b.committed.toFixed(2)})</span></p>
+                <p className="mt-1 text-sm">{used.toFixed(2)} / {b.limitAmount.toFixed(2)} {b.currency === "USD" ? "$" : "€"} <span className="text-muted">(dépensé {b.spent.toFixed(2)}{b.refunded > 0 ? ` après ${b.refunded.toFixed(2)} remboursés` : ""}{b.presumed > 0 ? ` · présumé ${b.presumed.toFixed(2)}` : ""} · engagé {b.committed.toFixed(2)}{b.refundPending > 0 ? ` · remboursement inconnu ${b.refundPending.toFixed(2)}, non déduit` : ""})</span></p>
               </li>
             );
           })}

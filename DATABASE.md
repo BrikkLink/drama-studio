@@ -124,6 +124,13 @@ Vérifiée : base vide → 0007 ; base en 0006 remplie (générations, coûts, b
 - Les options vidéo vont dans `generation_requests.params` (JSONB existant) : aucune autre table modifiée.
 Vérifiée : base vide → 0008 ; base en 0007 remplie → 0008 (`migration.test.ts`, colonnes d'origine identiques) ; copie de la production simulée 0001 → 0008 le 14/12/2026 (empreinte des 9 tables identique avant/après, production intacte, copie supprimée) ; `drizzle-kit generate` : aucune différence.
 
+## Phase 4.5 bis (migration 0009)
+- `generation_requests` : `cancel_state` (before_submit · remote_cancelled · watching · completed_after_cancel · failed_after_cancel · remote_unknown ; seulement si `status = cancelled`) et `watch_until` (présent si et seulement si `watching`). NULL pour les annulations antérieures.
+- `refund_records` (nouvelle, **ajout seul**) : `seq` (ordre), `owner_id`, `request_id`, `cost_record_id`, `nature`, `status` (unknown · confirmed · refused), `amount` (obligatoire et > 0 si confirmed), `currency`, `source` (provider_policy · user · simulated), `note` ≤ 500.
+  Clé étrangère composée `(cost_record_id, request_id, owner_id)` → `cost_records` (index unique ajouté) ; `(request_id, nature)` → `generation_requests`.
+  Déclencheur `refund_records_guard` : coût du même compte et de la même génération, coût réel chiffré, même devise, montant ≤ coût, rien après un état final, pas deux « inconnu » de suite. Déclencheurs d'ajout seul (UPDATE, DELETE, TRUNCATE refusés).
+Vérifiée : base vide → 0009 ; base en 0006 remplie → 0009 (`migration.test.ts`) ; copie de la production simulée 0001 → 0009 le 14/12/2026 (empreinte identique, 2ᵉ exécution sans effet, production intacte, copie supprimée) ; `drizzle-kit generate` : aucune différence.
+
 ## Tables prévues (phases suivantes)
 shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 

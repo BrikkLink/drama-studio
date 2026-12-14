@@ -3,8 +3,11 @@
  * Aucune clé réelle, aucun appel réel, aucun crédit. Couvre : texte → vidéo et image → vidéo, formats 9:16 / 16:9 / 1:1,
  * durées, résolutions, statuts, erreurs, tâches longues et reprises, circuit Asset Vault, préservation des références.
  */
-import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertManifest, createPixverseProvider, type HttpDeps } from "@drama/providers";
 import { GenerationEngine, SimulatedCrash, type FaultPoint } from "../src/lib/engine.js";
@@ -19,8 +22,9 @@ let A = "";
 const ids: Record<string, string> = {};
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MODEL = "pixverse/v6";
+const DL = mkdtempSync(join(tmpdir(), "pv-dl-"));
 const deps = (over: Partial<HttpDeps> = {}): HttpDeps & { minPollIntervalSec: number } => ({
-  fetch: (i, init) => globalThis.fetch(i, init), origin: () => pv.url, timeoutMs: 2000, maxResponseBytes: 50 * 1024 * 1024, minPollIntervalSec: 0, ...over,
+  fetch: (i, init) => globalThis.fetch(i, init), origin: () => pv.url, timeoutMs: 2000, maxResponseBytes: 50 * 1024 * 1024, minPollIntervalSec: 0, downloadDir: DL, ...over,
 });
 const CRED = { apiKey: PV_KEY_OK };
 const vin = (prompt: string, params: Record<string, unknown> = {}, refs?: Array<{ mime: string; bytes: Uint8Array }>) =>
@@ -54,6 +58,8 @@ const resultVersion = async (id: string) => (await env.pool.query(`select v.widt
   from generation_results r join asset_versions v on v.id = r.asset_version_id join assets a on a.id = r.asset_id where r.request_id = $1`, [id])).rows[0];
 const costs = async (id: string) => (await env.pool.query(
   "select c.type, c.nature, c.amount::float as amount, c.currency, c.source from cost_records c where c.request_id = $1 order by (c.type = 'actual'), c.created_at", [id])).rows;
+const refunds = async (id: string) => (await env.pool.query(
+  "select f.status, f.amount::float as amount, f.source, f.currency from refund_records f where f.request_id = $1 order by f.seq", [id])).rows;
 
 beforeAll(async () => {
   guard().blocked.length = 0;
@@ -165,7 +171,11 @@ describe("contrat PixVerse (faux serveur local)", () => {
     expect(await p().poll(CRED, id)).toEqual({ state: "running" });
     const done = await p().poll(CRED, id);
     expect(done).toMatchObject({ state: "done", files: [{ mime: "video/mp4" }] });
-    expect(Buffer.from((done as { files: Array<{ bytes: Uint8Array }> }).files[0]!.bytes).subarray(4, 8).toString()).toBe("ftyp");
+    // Phase 4.5 bis : la vidéo est sur DISQUE (fichier temporaire), pas en mémoire.
+    const f = (done as { files: Array<{ path?: string; bytes?: Uint8Array; size: number }> }).files[0]!;
+    expect(f.bytes).toBeUndefined();
+    expect((await readFile(f.path!)).subarray(4, 8).toString()).toBe("ftyp");
+    expect((await stat(f.path!)).size).toBe(f.size);
     expect(await p().poll(CRED, await job("modération #moderation #polls:1"))).toMatchObject({ state: "failed", error: { code: "content_refused", retryable: false } });
     expect(await p().poll(CRED, await job("échec #fail8 #polls:1"))).toMatchObject({ state: "failed", error: { code: "provider_5xx", retryable: true } });
     expect(await p().poll(CRED, await job("sans url #nourl #polls:1"))).toMatchObject({ state: "failed", error: { code: "incomplete_result" } });
@@ -286,37 +296,51 @@ describe("PixVerse + moteur : tâches longues, formats, Asset Vault, coûts, rep
     expect(pv.executions.get(P("reprise-perdue"))).toBe(1);
   });
 
-  it("refus de modération (7) : échec définitif, aucun coût compté, aucun asset", async () => {
+  it("refus de modération (7) : échec définitif ; le débit annoncé RESTE compté, remboursement « inconnu » (jamais déduit) ; aucun asset", async () => {
     const id = await launch("#moderation refus", { duration_sec: 1, video_mode: "text" });
     expect(await settle(id)).toMatchObject({ status: "failed", last_error_code: "content_refused", attempt_count: 1 });
-    expect((await costs(id)).filter((c) => c.type === "actual")).toEqual([]);
+    // 9 crédits (720p × 1 s) annoncés à la création = 0,04 $ débités.
+    expect((await costs(id)).filter((c) => c.type === "actual")).toEqual([{ type: "actual", nature: "real", amount: 0.04, currency: "USD", source: "reported" }]);
+    expect(await refunds(id)).toEqual([{ status: "unknown", amount: null, source: "provider_policy", currency: "USD" }]);
     expect((await env.pool.query("select count(*)::int as n from generation_results where request_id = $1", [id])).rows[0].n).toBe(0);
   });
 
-  it("échec de génération (8) : nouveaux essais (nouvelle tâche à chaque fois), puis échec ; aucun coût (remboursement PixVerse à vérifier)", async () => {
+  it("échec de génération (8) : nouveaux essais (nouvelle tâche à chaque fois), puis échec ; 3 débits comptés, 3 remboursements « inconnus »", async () => {
     const id = await launch("#fail8 echec", { duration_sec: 1, video_mode: "text" });
     expect(await settle(id)).toMatchObject({ status: "failed", last_error_code: "provider_5xx", attempt_count: 3 });
     expect(pv.executions.get(P("#fail8 echec"))).toBe(3);
-    expect((await costs(id)).filter((c) => c.type === "actual")).toEqual([]);
+    expect((await costs(id)).filter((c) => c.type === "actual").map((c) => [c.source, c.amount])).toEqual([["reported", 0.04], ["reported", 0.04], ["reported", 0.04]]);
+    expect((await refunds(id)).map((f) => f.status)).toEqual(["unknown", "unknown", "unknown"]);
+    // Résumé : rien n'est déduit tant que les remboursements ne sont pas confirmés.
+    const sum = (await call(A, "GET", "/api/costs/summary")).json().items.find((x: { nature: string; currency: string }) => x.nature === "real" && x.currency === "USD");
+    expect(sum.refunded).toBe(0);
+    expect(sum.refundPending).toBeGreaterThanOrEqual(0.12);
+    expect(sum.net).toBe(sum.actual);
   });
 
-  it("adresse de résultat non autorisée : échec définitif, coût PRÉSUMÉ (la vidéo a été générée), aucun asset", async () => {
+  it("adresse de résultat non autorisée : échec définitif, débit annoncé compté (la vidéo a été générée), hôte nommé, aucun remboursement attendu", async () => {
     const id = await launch("#badhost hote", { duration_sec: 1, video_mode: "text" });
-    expect(await settle(id)).toMatchObject({ status: "failed", last_error_code: "invalid_result", attempt_count: 1 });
-    expect((await costs(id)).filter((c) => c.type === "actual").map((c) => c.source)).toEqual(["presumed"]);
+    const r = await settle(id);
+    expect(r).toMatchObject({ status: "failed", last_error_code: "invalid_result", attempt_count: 1 });
+    expect(r.last_error_message).toContain("evil.example.com");
+    expect(r.last_error_message).not.toContain("/video/");
+    expect((await costs(id)).filter((c) => c.type === "actual").map((c) => c.source)).toEqual(["reported"]);
+    expect(await refunds(id)).toEqual([]);
   });
 
-  it("fichier reçu qui n'est pas une vidéo : refusé par le circuit Asset Vault, nouvel essai assumé, coûts présumés", async () => {
+  it("fichier reçu qui n'est pas une vidéo : refusé par le circuit Asset Vault, nouvel essai assumé, débits annoncés comptés", async () => {
     const id = await launch("#notvideo pasvideo", { duration_sec: 1, video_mode: "text" });
     expect(await settle(id)).toMatchObject({ status: "failed", last_error_code: "invalid_result", attempt_count: 3 });
-    expect((await costs(id)).filter((c) => c.type === "actual").map((c) => c.source)).toEqual(["presumed", "presumed", "presumed"]);
+    expect((await costs(id)).filter((c) => c.type === "actual").map((c) => c.source)).toEqual(["reported", "reported", "reported"]);
+    expect(await refunds(id)).toEqual([]);
     expect((await env.pool.query("select count(*)::int as n from generation_results where request_id = $1", [id])).rows[0].n).toBe(0);
   });
 
-  it("tâche bloquée (jamais terminée) : abandonnée au délai de la tentative, sans annulation possible chez PixVerse", async () => {
+  it("tâche bloquée : sans annulation possible chez PixVerse, « résultat inconnu » au délai, AUCUNE nouvelle génération automatique", async () => {
     const id = await launch("#hang bloque", { duration_sec: 1, video_mode: "text" });
     const r = await settle(id, engine({ attemptTimeoutMs: 300 }), 15000);
-    expect(r).toMatchObject({ status: "failed", last_error_code: "timeout" });
+    expect(r).toMatchObject({ status: "failed", last_error_code: "unknown_outcome", outcome_unknown: true, attempt_count: 1 });
+    expect(pv.executions.get(P("#hang bloque"))).toBe(1);
   });
 
   it("le simulateur vidéo accepte les MÊMES options normalisées (changer de fournisseur vidéo sans rien d'autre)", async () => {
@@ -328,6 +352,194 @@ describe("PixVerse + moteur : tâches longues, formats, Asset Vault, coûts, rep
   });
 
   it("bilan réseau : aucune connexion tentée hors de la boucle locale", () => {
+    expect(guard().blocked).toEqual([]);
+  });
+});
+
+// =============================================================== phase 4.5 bis : téléchargement en flux, reprise
+
+describe("téléchargement des vidéos : en flux sur disque, reprise après coupure (phase 4.5 bis)", () => {
+  const p = (over: Partial<HttpDeps> = {}) => createPixverseProvider(deps(over));
+  const job = async (prompt: string) => {
+    const r = await p().submit(CRED, vin(prompt, { duration_sec: 2, resolution: "540p", aspect_ratio: "9:16", video_mode: "text" }), "k");
+    if (r.state !== "queued") throw new Error(JSON.stringify(r));
+    return r.remoteJobId;
+  };
+  const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+  it("coupure en plein téléchargement : la partie reçue est gardée, la reprise demande la suite (Range + If-Range) et le fichier final est IDENTIQUE", async () => {
+    const id = await job("coupure #cut:700 #polls:1");
+    const first = await p().poll(CRED, id);
+    expect(first).toMatchObject({ state: "failed", error: { code: "result_download_failed", outcome: "executed" } });
+    expect((await stat(join(DL, `pixverse-${id}.part`))).size).toBe(700);
+    const second = await p().poll(CRED, id);
+    expect(second).toMatchObject({ state: "done" });
+    const d = pv.downloads.filter((x) => x.id === Number(id));
+    expect(d.map((x) => [x.status, x.range, x.cut])).toEqual([[200, null, true], [206, "bytes=700-", false]]);
+    expect(d[1]!.ifRange).toMatch(/^"[0-9a-f]{16}"$/);
+    const file = (second as { files: Array<{ path: string }> }).files[0]!.path;
+    expect(sha(await readFile(file))).toBe(sha(pv.videoOf(Number(id))!));
+    expect(d[1]!.sent).toBe(pv.videoOf(Number(id))!.length - 700); // seule la suite a été renvoyée
+  });
+
+  it("contenu changé entre deux essais (ETag différent) : la reprise est REFUSÉE, téléchargement complet depuis zéro, jamais de mélange", async () => {
+    const id = await job("changé #cut:600 #changed #polls:1");
+    expect(await p().poll(CRED, id)).toMatchObject({ state: "failed", error: { code: "result_download_failed" } });
+    const done = await p().poll(CRED, id);
+    const d = pv.downloads.filter((x) => x.id === Number(id));
+    expect(d.map((x) => x.status)).toEqual([200, 200]); // le serveur a ignoré la plage : contenu différent
+    const file = await readFile((done as { files: Array<{ path: string }> }).files[0]!.path);
+    expect(file.subarray(4, 8).toString()).toBe("ftyp");
+    expect(file.length).toBe(d[1]!.sent); // uniquement le nouveau contenu
+  });
+
+  it("serveur sans ETag : impossible de vérifier une reprise → on repart de zéro (jamais de reprise non vérifiée)", async () => {
+    const id = await job("sansetag #cut:600 #noetag #polls:1");
+    await p().poll(CRED, id);
+    const done = await p().poll(CRED, id);
+    expect(done).toMatchObject({ state: "done" });
+    expect(pv.downloads.filter((x) => x.id === Number(id)).map((x) => x.range)).toEqual([null, null]);
+  });
+
+  it("vidéo plus grande que la limite, envoyée sans Content-Length : arrêtée en cours de lecture (refus définitif), fichiers temporaires supprimés", async () => {
+    const id = await job("énorme #bigvideo #polls:1");
+    const r = await p({ maxResponseBytes: 8 * 1024 * 1024 }).poll(CRED, id);
+    expect(r).toMatchObject({ state: "failed", error: { code: "invalid_result", retryable: false } });
+    expect((await readdir(DL)).filter((f) => f.startsWith(`pixverse-${id}`))).toEqual([]);
+    await sleep(100);
+    const d = pv.downloads.filter((x) => x.id === Number(id));
+    expect(d[0]!.sent).toBeLessThan(64 * 1024 * 1024); // la connexion a été coupée : le serveur n'a pas pu tout envoyer
+  });
+
+  it("vidéo de 64 Mo acceptée : écrite en flux sur disque, pic mémoire (faux serveur compris) bien inférieur à sa taille", async () => {
+    const id = await job("grande #bigvideo #polls:1");
+    const base = process.memoryUsage();
+    let peak = 0;
+    const t = setInterval(() => { const m = process.memoryUsage(); peak = Math.max(peak, m.arrayBuffers - base.arrayBuffers + m.heapUsed - base.heapUsed); }, 2);
+    const r = await p({ maxResponseBytes: 100 * 1024 * 1024, timeoutMs: 20000 }).poll(CRED, id);
+    clearInterval(t);
+    const f = (r as { files: Array<{ path: string; size: number }> }).files[0]!;
+    expect(f.size).toBe(64 * 1024 * 1024);
+    // Le faux serveur tourne dans le MÊME processus : sa mémoire d'envoi est comptée aussi. Tout garder en mémoire coûterait ≥ 64 Mo.
+    expect(peak).toBeLessThan(40 * 1024 * 1024);
+    await p().discardDownload!(id);
+    expect((await readdir(DL)).filter((x) => x.startsWith(`pixverse-${id}`))).toEqual([]);
+  });
+
+  it("moteur : deux coupures puis reprise → génération réussie, fichier importé identique à l'original, dossier temporaire vidé", async () => {
+    const id = await launch("#cut:500 #cuts:2 reprise", { duration_sec: 2, video_mode: "text" });
+    const r = await settle(id);
+    expect(r.status).toBe("succeeded");
+    const res = (await env.pool.query("select v.sha256 from generation_results g join asset_versions v on v.id = g.asset_version_id where g.request_id = $1", [id])).rows[0];
+    const task = [...pv.tasks.values()].find((t) => t.prompt === P("#cut:500 #cuts:2 reprise"))!;
+    expect(res.sha256).toBe(sha(pv.videoOf(task.id)!));
+    expect(pv.downloads.filter((x) => x.id === task.id).map((x) => x.status)).toEqual([200, 206, 206]);
+    expect(pv.executions.get(P("#cut:500 #cuts:2 reprise"))).toBe(1); // jamais une nouvelle génération pour un téléchargement
+    const dir = join(env.app.dramaContext.config.STORAGE_DIR, "downloads");
+    expect((await readdir(dir).catch(() => [])).filter((f) => f.startsWith(`pixverse-${task.id}`))).toEqual([]);
+  });
+
+  it("nettoyage : les téléchargements abandonnés anciens sont supprimés, les récents gardés (reprise possible)", async () => {
+    const dir = join(env.app.dramaContext.config.STORAGE_DIR, "downloads");
+    const { mkdir, writeFile, utimes } = await import("node:fs/promises");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "pixverse-111.part"), "x"); await writeFile(join(dir, "pixverse-222.part"), "y");
+    const old = new Date(Date.now() - 48 * 3600_000);
+    await utimes(join(dir, "pixverse-111.part"), old, old);
+    await writeFile(join(dir, "ne-pas-toucher.txt"), "z"); await utimes(join(dir, "ne-pas-toucher.txt"), old, old);
+    expect(await engine({ downloadDir: dir }).sweepDownloads()).toBe(1);
+    const left = await readdir(dir);
+    expect(left).toContain("pixverse-222.part");
+    expect(left).toContain("ne-pas-toucher.txt");
+    expect(left).not.toContain("pixverse-111.part");
+  });
+});
+
+// =============================================================== phase 4.5 bis : annulation précise (PixVerse ne sait pas annuler)
+
+describe("annulation chez un fournisseur SANS annulation (PixVerse) : états précis (phase 4.5 bis)", () => {
+  const until = async (id: string, cond: (r: Record<string, unknown>) => boolean, e = engine(), ms = 15000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      await e.step();
+      const r = await row(id);
+      if (cond(r)) return r;
+      await sleep(15);
+    }
+    throw new Error(`état attendu non atteint (${JSON.stringify(await row(id))})`);
+  };
+  const cancel = (id: string) => call(A, "POST", `/api/generations/${id}/cancel`);
+
+  it("annulée avant tout envoi : « before_submit », rien n'est parti chez PixVerse, aucun coût", async () => {
+    const id = await launch("avant envoi annulé", { duration_sec: 1, video_mode: "text" });
+    expect((await cancel(id)).json().generation).toMatchObject({ status: "cancelled", cancelState: "before_submit" });
+    expect(pv.executions.get(P("avant envoi annulé"))).toBeUndefined();
+    expect((await costs(id)).filter((c) => c.type === "actual")).toEqual([]);
+  });
+
+  it("annulée pendant la génération puis TERMINÉE chez PixVerse : suivi arrêté → observation → « completed_after_cancel », coût dû, vidéo gardée en brouillon", async () => {
+    const id = await launch("#polls:5 fini malgré tout", { duration_sec: 1, video_mode: "text" });
+    await until(id, (r) => r.status === "running");
+    const c = (await cancel(id)).json().generation;
+    expect(c.status).toBe("running"); // le moteur tranche à sa prochaine étape
+    const w = await until(id, (r) => r.status === "cancelled");
+    expect(w.cancel_state).toBe("watching");
+    expect(w.watch_until).not.toBeNull();
+    const d0 = (await call(A, "GET", `/api/generations/${id}`)).json().generation;
+    expect(d0).toMatchObject({ status: "cancelled", cancelState: "watching" });
+    const done = await until(id, (r) => r.cancel_state !== "watching");
+    expect(done).toMatchObject({ status: "cancelled", cancel_state: "completed_after_cancel", watch_until: null });
+    expect(pv.executions.get(P("#polls:5 fini malgré tout"))).toBe(1);
+    expect((await costs(id)).filter((x) => x.type === "actual").map((x) => [x.source, x.amount])).toEqual([["reported", 0.04]]);
+    const a = (await env.pool.query("select a.validation_status, a.generation_params from generation_results g join assets a on a.id = g.asset_id where g.request_id = $1", [id])).rows[0];
+    expect(a.validation_status).toBe("draft");
+    expect(a.generation_params.completedAfterCancel).toBe(true);
+    const ev = (await env.pool.query("select from_status, to_status, reason from generation_events where request_id = $1 order by created_at", [id])).rows;
+    expect(ev.at(-1)).toMatchObject({ from_status: "cancelled", to_status: "cancelled" });
+    expect(ev.at(-1).reason).toContain("malgré l'annulation");
+    // Budget / résumé : la demande n'est plus engagée, son coût est constaté.
+    expect((await call(A, "GET", `/api/generations/${id}`)).json().generation.cancelState).toBe("completed_after_cancel");
+  });
+
+  it("annulée puis ÉCHOUÉE chez PixVerse : « failed_after_cancel », débit compté, remboursement « inconnu »", async () => {
+    const id = await launch("#polls:3 #fail8 annule echec", { duration_sec: 1, video_mode: "text" });
+    await until(id, (r) => r.status === "running");
+    await cancel(id);
+    const r = await until(id, (x) => x.status === "cancelled" && x.cancel_state !== "watching");
+    expect(r.cancel_state).toBe("failed_after_cancel");
+    expect((await costs(id)).filter((x) => x.type === "actual").map((x) => x.source)).toEqual(["reported"]);
+    expect((await refunds(id)).map((f) => f.status)).toEqual(["unknown"]);
+    expect(pv.executions.get(P("#polls:3 #fail8 annule echec"))).toBe(1); // jamais relancée après annulation
+  });
+
+  it("annulée, tâche distante sans issue à la fin de l'observation : « remote_unknown », coût engagé, tranchable mais JAMAIS relançable", async () => {
+    const id = await launch("#hang annule bloque", { duration_sec: 1, video_mode: "text" });
+    const e = engine({ attemptTimeoutMs: 400 });
+    await until(id, (r) => r.status === "running", e);
+    await cancel(id);
+    const r = await until(id, (x) => x.status === "cancelled" && x.cancel_state !== "watching", e);
+    expect(r).toMatchObject({ cancel_state: "remote_unknown", outcome_unknown: true });
+    const sum = (await call(A, "GET", "/api/costs/summary")).json().items.find((x: { nature: string; currency: string }) => x.nature === "real" && x.currency === "USD");
+    expect(sum.unresolvedUnknown).toBeGreaterThanOrEqual(1);
+    const no = await call(A, "POST", `/api/generations/${id}/resolve-unknown`, { decision: "resubmit", acknowledgeDuplicateRisk: true });
+    expect(no.statusCode).toBe(409);
+    expect(no.json().error).toBe("cancelled_no_resubmit");
+    const ok = await call(A, "POST", `/api/generations/${id}/resolve-unknown`, { decision: "executed" });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().generation).toMatchObject({ status: "cancelled", cancelState: "remote_unknown", unknownResolution: "executed" });
+    expect((await costs(id)).filter((x) => x.type === "actual").map((x) => x.source)).toEqual(["confirmed"]);
+    expect(pv.executions.get(P("#hang annule bloque"))).toBe(1);
+  });
+
+  it("un autre compte ne voit ni n'annule la génération (isolation)", async () => {
+    const id = await launch("isolation annulation", { duration_sec: 1, video_mode: "text" });
+    const B = await register(env.app, `b-${randomUUID().slice(0, 6)}@example.com`);
+    expect((await call(B, "POST", `/api/generations/${id}/cancel`)).statusCode).toBe(404);
+    expect((await call(B, "GET", `/api/generations/${id}`)).statusCode).toBe(404);
+    expect((await row(id)).status).toBe("queued");
+  });
+
+  it("bilan réseau final : aucune connexion tentée hors de la boucle locale", () => {
     expect(guard().blocked).toEqual([]);
   });
 });

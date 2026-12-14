@@ -80,14 +80,39 @@ export const budgetUpdateSchema = z.object({ limitAmount: money });
 
 export interface BudgetCheck {
   budgetId: string; scope: BudgetScope; period: BudgetPeriod; nature: CostNature; targetName: string | null;
-  limit: number; spent: number; presumed: number; committed: number; requested: number | null; projected: number | null; exceeded: boolean; unknownCost: boolean;
+  /** spent = constaté − remboursements CONFIRMÉS ; refundPending = coûts dont le remboursement est « inconnu » (jamais déduits). */
+  limit: number; spent: number; refunded: number; refundPending: number; presumed: number; committed: number; requested: number | null; projected: number | null; exceeded: boolean; unknownCost: boolean;
   /** Devise du budget ; une demande dans une autre devise n'est jamais convertie (confirmation exigée). */
   currency: string; currencyMismatch: boolean;
 }
+export type RefundStatus = "unknown" | "confirmed" | "refused";
+export interface RefundInfo {
+  /** État courant : unknown (à confirmer, jamais déduit) · confirmed (montant déduit) · refused (aucun remboursement). */
+  status: RefundStatus; amount: number | null; source: "provider_policy" | "user" | "simulated"; note: string | null; at: string;
+  history: Array<{ status: RefundStatus; amount: number | null; source: string; at: string }>;
+}
 export interface GenerationCostInfo {
+  /** Identifiant du coût (pour déclarer un remboursement). */
+  id: string;
   type: "estimated" | "actual"; nature: CostNature; amount: number | null; currency: string; unit: string | null;
   quantity: number | null; source: "published" | "reported" | "unknown" | "presumed" | "confirmed"; attemptNo: number | null; createdAt: string;
+  /** Coûts réels seulement : remboursement (null = aucun ouvert) et coût net (coût − remboursement CONFIRMÉ). */
+  refund: RefundInfo | null; net: number | null;
 }
+/** Issue précise d'une annulation (phase 4.5 bis) ; null = pas annulée, ou annulée avant cette phase (issue non suivie). */
+export type CancelState = "before_submit" | "remote_cancelled" | "watching" | "completed_after_cancel" | "failed_after_cancel" | "remote_unknown";
+export const CANCEL_STATE_LABELS: Record<CancelState, string> = {
+  before_submit: "Annulée avant envoi : rien n'a été lancé chez le fournisseur",
+  remote_cancelled: "Annulée chez le fournisseur (annulation confirmée)",
+  watching: "Suivi arrêté — le fournisseur ne permet pas d'annuler : sa tâche est observée pour savoir si elle se termine",
+  completed_after_cancel: "Terminée chez le fournisseur malgré l'annulation : coût dû, vidéo gardée en brouillon",
+  failed_after_cancel: "Échouée chez le fournisseur après l'annulation",
+  remote_unknown: "Issue inconnue chez le fournisseur : à vérifier puis à trancher",
+};
+export const refundDeclareSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("confirmed"), amount: z.number().positive().max(1e9), note: z.string().trim().max(500).optional() }).strict(),
+  z.object({ decision: z.literal("refused"), note: z.string().trim().max(500).optional() }).strict(),
+]);
 export interface GenerationAttemptInfo {
   attemptNo: number; status: "submitting" | "running" | "succeeded" | "failed" | "abandoned";
   startedAt: string; submittedAt: string | null; finishedAt: string | null; errorCode: string | null; errorMessage: string | null; retryable: boolean | null;
@@ -101,6 +126,7 @@ export interface GenerationInfo {
   cancelRequested: boolean; lastErrorCode: string | null; lastErrorMessage: string | null; budgetOverride: boolean;
   /** Issue inconnue chez un fournisseur sans idempotence : jamais renvoyée automatiquement. */
   outcomeUnknown: boolean; unknownResolution: UnknownResolution | null; unknownResolvedAt: string | null;
+  cancelState: CancelState | null; watchUntil: string | null;
   /** Options vidéo demandées (vidéo uniquement) et nombre d'images de référence envoyées. */
   video: VideoOptions | null; referencesSent: number;
   estimated: { amount: number | null; currency: string; nature: CostNature };
@@ -117,5 +143,7 @@ export interface CostSummary {
    * (jamais additionné à `actual`) ; réel et simulé sont des lignes différentes.
    */
   presumed: number; unresolvedUnknown: number;
+  /** Phase 4.5 bis : remboursements CONFIRMÉS (déduits de `net`), coûts au remboursement inconnu (jamais déduits), net = actual − refunded. */
+  refunded: number; refundPending: number; net: number;
   byProvider: Array<{ adapterId: string; modelId: string; actual: number; count: number }>;
 }

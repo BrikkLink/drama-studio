@@ -18,11 +18,20 @@
  *     erreurs définitives : échec immédiat. Délai d'expiration par tentative et échéance globale.
  *  6. Autorisations revérifiées à chaque préparation : clé du fournisseur du PROPRIÉTAIRE, fichiers de référence
  *     du propriétaire, budget.
+ *  7. Phase 4.5 bis — annulation PRÉCISE (generation_requests.cancel_state) : avant envoi · annulée chez le fournisseur
+ *     (confirmé) · suivi local arrêté puis OBSERVATION en lecture seule de la tâche distante · terminée malgré l'annulation
+ *     (coût dû, résultat gardé en brouillon) · échouée après l'annulation · issue distante inconnue.
+ *  8. Phase 4.5 bis — fournisseur qui débite à l'acceptation : un échec après acceptation garde le débit annoncé et ouvre
+ *     un remboursement « inconnu » (jamais déduit tant que l'utilisateur ne l'a pas constaté).
+ *  9. Phase 4.5 bis — vidéos reçues sur disque (fichier temporaire) et importées en flux : jamais entières en mémoire.
  */
+import { createReadStream } from "node:fs";
+import { readdir, rm, stat } from "node:fs/promises";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import {
-  and, costRecords, eq, generationAttempts, generationRequests, generationResults, isNull, sql,
+  and, costRecords, eq, generationAttempts, generationEvents, generationRequests, generationResults, isNull, refundRecords, sql,
   type Database,
 } from "@drama/database";
 import { providerError, redactSecret, type Credential, type GenerationProvider, type ProviderError, type ResultFile } from "@drama/providers";
@@ -57,6 +66,8 @@ export interface EngineOptions {
   attemptTimeoutMs: number;
   maxSubmitTries?: number;
   tickMs?: number;
+  /** Dossier des téléchargements de vidéos en cours (nettoyé au démarrage des fichiers abandonnés). */
+  downloadDir?: string;
   /** Tests uniquement : lève SimulatedCrash au point choisi (simule la mort du processus). */
   fault?: (point: FaultPoint, request: RequestRow) => void | Promise<void>;
   log?: { info: (o: object, m: string) => void; warn: (o: object, m: string) => void; error: (o: object, m: string) => void };
@@ -83,6 +94,7 @@ export class GenerationEngine {
   start() {
     if (this.running) return;
     this.running = true;
+    void this.sweepDownloads().catch(() => undefined);
     this.loop = (async () => {
       while (this.running) {
         let worked = false;
@@ -101,6 +113,22 @@ export class GenerationEngine {
     await this.loop;
   }
 
+  /**
+   * Supprime les téléchargements abandonnés (plus vieux que `maxAgeMs`) : fichiers partiels d'une tâche terminée,
+   * annulée ou dont le travailleur s'est arrêté. Les téléchargements récents sont gardés (reprise possible).
+   */
+  async sweepDownloads(maxAgeMs = 24 * 3600_000) {
+    const dir = this.o.downloadDir;
+    if (!dir) return 0;
+    let removed = 0;
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      if (!/^[A-Za-z0-9_-]{1,120}\.(part|meta\.json|done)$/.test(name)) continue;
+      const st = await stat(path.join(dir, name)).catch(() => null);
+      if (st && Date.now() - st.mtimeMs > maxAgeMs) { await rm(path.join(dir, name), { force: true }); removed++; }
+    }
+    return removed;
+  }
+
   /** Traite toutes les demandes prêtes jusqu'à ce qu'il n'y en ait plus (tests). */
   async drain(maxSteps = 500) {
     let steps = 0;
@@ -115,7 +143,7 @@ export class GenerationEngine {
     const claimed = await this.o.db.execute<{ id: string; prev_lease: string | null }>(sql`
       with c as (
         select id, lease_owner as prev_lease from generation_requests
-        where status in ('queued','preparing','running') and next_run_at <= now()
+        where (status in ('queued','preparing','running') or (status = 'cancelled' and cancel_state = 'watching')) and next_run_at <= now()
           and (lease_expires_at is null or lease_expires_at < now())
         order by next_run_at limit 1 for update skip locked)
       update generation_requests r
@@ -129,6 +157,7 @@ export class GenerationEngine {
     await this.o.fault?.("after_claim", req);
     const reason = hit.prev_lease ? "reprise après arrêt d'un travailleur (bail expiré)" : null;
 
+    if (req.status === "cancelled") { await this.observeAfterCancel(req); return true; }
     if (req.cancelRequestedAt) { await this.finishCancelled(req, reason); return true; }
     if (req.deadlineAt.getTime() < Date.now()) { await this.failDeadline(req); return true; }
     if (req.status === "queued") await this.prepareAndSubmit(req, reason);
@@ -254,7 +283,13 @@ export class GenerationEngine {
     }
     // Tâche bloquée chez le fournisseur : au-delà du délai, on l'annule (si possible) et on la considère perdue.
     if (attempt.submittedAt && Date.now() - attempt.submittedAt.getTime() > this.o.attemptTimeoutMs) {
-      if (adapter.manifest.supportsCancel && adapter.cancel) await adapter.cancel(cred, attempt.remoteJobId).catch(() => undefined);
+      const stopped = await this.tryRemoteCancel(adapter, cred, attempt.remoteJobId);
+      // Phase 4.5 bis : sans annulation CONFIRMÉE, la tâche peut encore se terminer (et être facturée) chez le fournisseur :
+      // en lancer une autre automatiquement risquerait deux exécutions → « résultat inconnu », jamais de relance automatique.
+      if (!stopped) {
+        await adapter.discardDownload?.(attempt.remoteJobId).catch(() => undefined);
+        return this.failUnknown(req, attempt, "tâche toujours en cours chez le fournisseur après le délai, sans annulation possible");
+      }
       return this.handleFailure(req, attempt, providerError("timeout"), { abandon: true });
     }
     let r;
@@ -277,18 +312,35 @@ export class GenerationEngine {
 
   // ------------------------------------------------------------ fin réussie
 
-  private async finalize(req: RequestRow, attempt: AttemptRow, files: ResultFile[], reportedCost: { amount: number; currency: string } | null) {
+  private async finalize(req: RequestRow, attempt: AttemptRow, files: ResultFile[], reportedCost: { amount: number; currency: string } | null, opts: { afterCancel?: boolean } = {}) {
+    try {
+      return await this.finalizeInner(req, attempt, files, reportedCost, opts);
+    } finally {
+      // Fichiers temporaires de téléchargement : supprimés une fois importés (ou refusés). Le contenu validé est dans le stockage.
+      if (attempt.remoteJobId) await this.o.providers.registry.get(req.adapterId)?.discardDownload?.(attempt.remoteJobId).catch(() => undefined);
+    }
+  }
+
+  private async finalizeInner(req: RequestRow, attempt: AttemptRow, files: ResultFile[], reportedCost: { amount: number; currency: string } | null, opts: { afterCancel?: boolean }) {
     // Le fournisseur a répondu « terminé » : la génération a eu lieu (et a pu être facturée) même si le fichier est inutilisable.
-    if (files.length === 0) return this.handleFailure(req, attempt, providerError("incomplete_result", undefined, "executed"));
+    if (files.length === 0) {
+      if (opts.afterCancel) return this.afterCancelFailed(req, attempt, providerError("incomplete_result", undefined, "executed"));
+      return this.handleFailure(req, attempt, providerError("incomplete_result", undefined, "executed"));
+    }
     // 1) Circuit UNIQUE de l'Asset Vault (le même que l'import manuel) : format réel, type attendu, tailles maximales,
     //    lecture technique, stockage adressé par contenu (idempotent). Un fichier refusé = résultat invalide.
     const expected = req.kind === "voice" ? "audio" : req.kind;
     const staged: StagedFile[] = [];
     for (const f of files) {
       try {
-        staged.push(await this.o.importer.stage(Readable.from(Buffer.from(f.bytes)), { expectedKind: expected, origin: `generation:${req.adapterId}` }));
+        // Vidéo sur disque : lue EN FLUX (même circuit que l'import manuel) ; petite image : depuis la mémoire.
+        const stream = f.path !== undefined ? createReadStream(f.path) : Readable.from(Buffer.from(f.bytes));
+        staged.push(await this.o.importer.stage(stream, { expectedKind: expected, origin: `generation:${req.adapterId}` }));
       } catch (e) {
-        if (e instanceof ImportRejected) return this.handleFailure(req, attempt, providerError("invalid_result", undefined, "executed"));
+        if (e instanceof ImportRejected) {
+          const err = providerError("invalid_result", undefined, "executed");
+          return opts.afterCancel ? this.afterCancelFailed(req, attempt, err) : this.handleFailure(req, attempt, err);
+        }
         throw e;
       }
     }
@@ -298,13 +350,15 @@ export class GenerationEngine {
     //    références ni à leurs versions validées (aucun accès à ces tables ici).
     await this.o.db.transaction(async (tx) => {
       const r = await this.lockOwned(tx, req.id);
-      if (!r || !["preparing", "running"].includes(r.status)) return;
+      if (!r) return;
+      if (opts.afterCancel ? !(r.status === "cancelled" && r.cancelState === "watching") : !["preparing", "running"].includes(r.status)) return;
       const tpl = (await tx.execute<{ name: string }>(sql`select name from prompt_templates where id = ${r.templateId}`)).rows[0]?.name ?? "Génération";
       for (const [position, f] of staged.entries()) {
         const rec = await this.o.importer.record(tx, r.ownerId, f, {
           name: `${tpl} — ${new Date().toISOString().slice(0, 16).replace("T", " ")}`, projectId: r.projectId,
           originalName: `generation-${r.id.slice(0, 8)}-${position}.${f.media.format}`, sourceProvider: `${r.adapterId}/${r.modelId}`,
-          generationParams: { generationId: r.id, attemptNo: attempt.attemptNo, templateVersionId: r.templateVersionId, simulated: r.costNature === "simulated" },
+          generationParams: { generationId: r.id, attemptNo: attempt.attemptNo, templateVersionId: r.templateVersionId, simulated: r.costNature === "simulated",
+            ...(opts.afterCancel ? { completedAfterCancel: true } : {}) },
         });
         await tx.insert(generationResults).values({ requestId: r.id, attemptId: attempt.id, position, assetId: rec.assetId, assetVersionId: rec.versionId })
           .onConflictDoNothing();
@@ -312,6 +366,13 @@ export class GenerationEngine {
       await this.recordActualCost(tx, r, attempt, reportedCost);
       await tx.update(generationAttempts).set({ status: "succeeded", finishedAt: new Date(), submittedAt: attempt.submittedAt ?? new Date() })
         .where(eq(generationAttempts.id, attempt.id));
+      if (opts.afterCancel) {
+        // Annulée localement mais TERMINÉE chez le fournisseur : le coût est dû, le résultat est gardé (brouillon).
+        await tx.update(generationRequests).set({ cancelState: "completed_after_cancel", watchUntil: null, leaseOwner: null, leaseExpiresAt: null })
+          .where(eq(generationRequests.id, r.id));
+        await this.cancelEvent(tx, r, "terminée chez le fournisseur malgré l'annulation : coût dû, résultat gardé en brouillon");
+        return;
+      }
       await this.actor(tx, "worker", "résultat reçu");
       if (r.status === "preparing") await tx.update(generationRequests).set({ status: "running" }).where(eq(generationRequests.id, r.id));
       await this.o.fault?.("before_finalize_commit", r);
@@ -348,8 +409,7 @@ export class GenerationEngine {
     await this.o.db.transaction(async (tx) => {
       const r = await this.lockOwned(tx, req.id);
       if (!r || !["preparing", "running"].includes(r.status)) return;
-      // Traitée par le fournisseur mais inutilisable : elle a pu être facturée → coût PRÉSUMÉ de cette tentative.
-      if (err.outcome === "executed" && attempt) await this.recordActualCost(tx, r, attempt, null, "presumed");
+      await this.chargeOnFailure(tx, r, attempt, err);
       if (attempt) {
         await tx.update(generationAttempts).set({
           status: opts.abandon ? "abandoned" : "failed", finishedAt: new Date(), errorCode: err.code, errorMessage: err.message, retryable: err.retryable,
@@ -368,6 +428,44 @@ export class GenerationEngine {
           status: "failed", finishedAt: new Date(), lastErrorCode: err.code, lastErrorMessage: err.message, leaseOwner: null, leaseExpiresAt: null,
         }).where(eq(generationRequests.id, r.id));
       }
+    });
+  }
+
+  /** Débit annoncé par le fournisseur à l'acceptation de la tâche (null si aucun ou si le fournisseur ne débite pas à l'acceptation). */
+  private announcedDebit(r: RequestRow, attempt: AttemptRow | null) {
+    const adapter = this.o.providers.registry.get(r.adapterId);
+    if (!attempt?.remoteJobId || attempt.reportedCost === null || !attempt.reportedCurrency || !adapter?.manifest.billing.chargedAtSubmit) return null;
+    return { amount: Number(attempt.reportedCost), currency: attempt.reportedCurrency, refund: adapter.manifest.billing.failedTaskRefund };
+  }
+
+  /**
+   * Coût d'une tentative qui échoue :
+   *  - exécutée mais inutilisable (fichier invalide, hôte refusé…) : débit annoncé s'il existe (certain), sinon coût PRÉSUMÉ ;
+   *  - échouée chez le fournisseur APRÈS acceptation, chez un fournisseur qui débite à l'acceptation : le débit annoncé est
+   *    compté (source « reported ») et un remboursement « inconnu » est ouvert si le fournisseur peut rembourser.
+   *    Ce remboursement n'est JAMAIS déduit tant qu'il n'est pas confirmé.
+   */
+  private async chargeOnFailure(tx: Tx, r: RequestRow, attempt: AttemptRow | null, err: ProviderError) {
+    if (!attempt) return;
+    const debit = this.announcedDebit(r, attempt);
+    if (err.outcome === "executed") {
+      await this.recordActualCost(tx, r, attempt, debit, debit ? undefined : "presumed");
+      return;
+    }
+    if (!debit) return;
+    await this.recordActualCost(tx, r, attempt, debit);
+    if (debit.refund === "possible") await this.openRefund(tx, r, attempt.id, "Débit annoncé à l'acceptation ; tâche échouée chez le fournisseur : remboursement possible, à constater dans son relevé");
+  }
+
+  /** Ouvre un remboursement « inconnu » sur le coût réel d'une tentative (rien n'est déduit). */
+  private async openRefund(tx: Tx, r: RequestRow, attemptId: string, note: string) {
+    const [c] = await tx.select().from(costRecords).where(and(eq(costRecords.attemptId, attemptId), eq(costRecords.type, "actual"))).limit(1);
+    if (!c || c.amount === null) return;
+    const has = await tx.execute(sql`select 1 from refund_records where cost_record_id = ${c.id} limit 1`);
+    if (has.rows.length) return;
+    await tx.insert(refundRecords).values({
+      ownerId: r.ownerId, requestId: r.id, costRecordId: c.id, nature: r.costNature, status: "unknown", amount: null,
+      currency: c.currency, source: r.costNature === "simulated" ? "simulated" : "provider_policy", note,
     });
   }
 
@@ -410,27 +508,141 @@ export class GenerationEngine {
     await this.failDefinitive(req, await this.openAttempt(req.id), "deadline", "Échéance dépassée : la génération a pris trop de temps");
   }
 
+  /**
+   * Annulation demandée par l'utilisateur. Issue PRÉCISE (cancel_state) :
+   *  - rien n'a été envoyé                              → before_submit (aucun coût possible) ;
+   *  - tâche distante + annulation confirmée            → remote_cancelled (débit annoncé gardé, remboursement « inconnu ») ;
+   *  - tâche distante, pas d'annulation (ou non confirmée) → watching : le suivi s'arrête pour l'utilisateur, mais le moteur
+   *    continue de LIRE l'état de la tâche (aucune nouvelle génération) pour savoir si elle se termine et est facturée ;
+   *  - envoi parti sans réponse notée                   → remote_unknown (à trancher par l'utilisateur).
+   */
   private async finishCancelled(req: RequestRow, reason: string | null) {
-    await this.cancelRemote(req);
+    const adapter = this.o.providers.registry.get(req.adapterId);
+    const attempt = await this.openAttempt(req.id);
+    type CancelState = "before_submit" | "remote_cancelled" | "watching" | "remote_unknown";
+    let state: CancelState;
+    if (!attempt || (attempt.submitTries === 0 && !attempt.remoteJobId)) state = "before_submit";
+    else if (attempt.remoteJobId && adapter) {
+      let stopped = false;
+      try {
+        const { credential } = await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId);
+        stopped = await this.tryRemoteCancel(adapter, credential, attempt.remoteJobId);
+      } catch { stopped = false; }
+      state = stopped ? "remote_cancelled" : "watching";
+    } else state = "remote_unknown";
+
+    const why = {
+      before_submit: "annulée avant tout envoi au fournisseur (aucun coût)",
+      remote_cancelled: "annulée chez le fournisseur (annulation confirmée)",
+      watching: "suivi arrêté ; le fournisseur ne permet pas d'annuler : observation de la tâche distante pour connaître son issue",
+      remote_unknown: "annulée ; l'envoi était parti sans réponse : issue chez le fournisseur inconnue",
+    }[state];
+    const watchUntil = state === "watching"
+      ? new Date(Math.max(Date.now() + this.pollDelay(adapter!), (attempt!.submittedAt?.getTime() ?? Date.now()) + this.o.attemptTimeoutMs))
+      : null;
     await this.o.db.transaction(async (tx) => {
       const r = await this.lockOwned(tx, req.id);
       if (!r || !["queued", "preparing", "running"].includes(r.status)) return;
-      await tx.update(generationAttempts).set({ status: "abandoned", finishedAt: new Date(), errorCode: "cancelled", errorMessage: "Annulée par l'utilisateur", retryable: false })
-        .where(and(eq(generationAttempts.requestId, r.id), sql`${generationAttempts.finishedAt} is null`));
-      await this.actor(tx, "worker", reason ?? "annulation demandée par l'utilisateur");
-      await tx.update(generationRequests).set({ status: "cancelled", finishedAt: new Date(), leaseOwner: null, leaseExpiresAt: null })
-        .where(eq(generationRequests.id, r.id));
+      if (state !== "watching") {
+        await tx.update(generationAttempts).set({
+          status: "abandoned", finishedAt: new Date(), retryable: false,
+          errorCode: state === "remote_unknown" ? "unknown_outcome" : "cancelled",
+          errorMessage: state === "remote_unknown" ? "Annulée : issue chez le fournisseur inconnue" : "Annulée par l'utilisateur",
+        }).where(and(eq(generationAttempts.requestId, r.id), sql`${generationAttempts.finishedAt} is null`));
+      }
+      if (state === "remote_cancelled" && attempt) {
+        const debit = this.announcedDebit(r, attempt);
+        if (debit) {
+          await this.recordActualCost(tx, r, attempt, debit);
+          if (debit.refund === "possible") await this.openRefund(tx, r, attempt.id, "Débit annoncé à l'acceptation ; tâche annulée chez le fournisseur : remboursement possible, à constater");
+        }
+      }
+      await this.actor(tx, "worker", reason ?? why);
+      await tx.update(generationRequests).set({
+        status: "cancelled", finishedAt: new Date(), leaseOwner: null, leaseExpiresAt: null, cancelState: state, watchUntil,
+        ...(state === "watching" ? { nextRunAt: new Date(Date.now() + this.pollDelay(adapter!)) } : {}),
+        ...(state === "remote_unknown" ? { outcomeUnknown: true, unknownResolution: null, unknownResolvedAt: null } : {}),
+      }).where(eq(generationRequests.id, r.id));
     });
+    if (state !== "watching" && attempt?.remoteJobId) await adapter?.discardDownload?.(attempt.remoteJobId).catch(() => undefined);
+  }
+
+  /**
+   * Observation EN LECTURE SEULE d'une tâche distante après une annulation locale non confirmée chez le fournisseur.
+   * Aucune nouvelle génération n'est jamais lancée d'ici.
+   */
+  private async observeAfterCancel(req: RequestRow) {
+    if (req.cancelState !== "watching") return;
+    const adapter = this.o.providers.registry.get(req.adapterId);
+    const attempt = await this.openAttempt(req.id);
+    if (!adapter || !attempt?.remoteJobId) return this.cancelWatchUnknown(req, attempt, "fournisseur ou tâche distante indisponible");
+    if (req.watchUntil && req.watchUntil.getTime() < Date.now()) return this.cancelWatchUnknown(req, attempt, "aucune issue connue à la fin de l'observation");
+    let cred: Credential;
+    try { cred = (await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId)).credential; } catch {
+      return this.cancelWatchUnknown(req, attempt, "clé du fournisseur indisponible : observation impossible");
+    }
+    let r;
+    try { r = await withTimeout(adapter.poll(cred, attempt.remoteJobId), this.o.submitTimeoutMs); } catch (e) {
+      if ((e as { engineTimeout?: boolean }).engineTimeout) return this.reschedule(req, this.pollDelay(adapter), null, null);
+      return this.reschedule(req, this.pollDelay(adapter), null, null);
+    }
+    if (r.state === "running" || (r.state === "failed" && r.error.code === "result_download_failed")) return this.reschedule(req, this.pollDelay(adapter), null, null);
+    if (r.state === "failed") return this.afterCancelFailed(req, attempt, r.error);
+    const announced = attempt.reportedCost !== null && attempt.reportedCurrency ? { amount: Number(attempt.reportedCost), currency: attempt.reportedCurrency } : null;
+    return this.finalize(req, attempt, r.files, r.cost ?? announced, { afterCancel: true });
+  }
+
+  /** Après annulation locale : la tâche distante a échoué (ou son résultat est inutilisable). */
+  private async afterCancelFailed(req: RequestRow, attempt: AttemptRow, err: ProviderError) {
+    await this.o.db.transaction(async (tx) => {
+      const r = await this.lockOwned(tx, req.id);
+      if (!r || r.status !== "cancelled" || r.cancelState !== "watching") return;
+      await this.chargeOnFailure(tx, r, attempt, err);
+      await tx.update(generationAttempts).set({ status: "failed", finishedAt: new Date(), errorCode: err.code, errorMessage: err.message, retryable: false })
+        .where(and(eq(generationAttempts.id, attempt.id), sql`${generationAttempts.finishedAt} is null`));
+      await tx.update(generationRequests).set({ cancelState: "failed_after_cancel", watchUntil: null, leaseOwner: null, leaseExpiresAt: null })
+        .where(eq(generationRequests.id, r.id));
+      await this.cancelEvent(tx, r, `échouée chez le fournisseur après l'annulation (${err.code})`);
+    });
+    if (attempt.remoteJobId) await this.o.providers.registry.get(req.adapterId)?.discardDownload?.(attempt.remoteJobId).catch(() => undefined);
+  }
+
+  /** Observation terminée sans issue connue : « résultat inconnu » à trancher (le coût estimé reste engagé). */
+  private async cancelWatchUnknown(req: RequestRow, attempt: AttemptRow | null, why: string) {
+    await this.o.db.transaction(async (tx) => {
+      const r = await this.lockOwned(tx, req.id);
+      if (!r || r.status !== "cancelled" || r.cancelState !== "watching") return;
+      if (attempt) {
+        await tx.update(generationAttempts).set({ status: "abandoned", finishedAt: new Date(), errorCode: "unknown_outcome", errorMessage: `Annulée : ${why}`, retryable: false })
+          .where(and(eq(generationAttempts.id, attempt.id), sql`${generationAttempts.finishedAt} is null`));
+      }
+      await tx.update(generationRequests).set({
+        cancelState: "remote_unknown", watchUntil: null, outcomeUnknown: true, unknownResolution: null, unknownResolvedAt: null, leaseOwner: null, leaseExpiresAt: null,
+      }).where(eq(generationRequests.id, r.id));
+      await this.cancelEvent(tx, r, `issue inconnue après l'annulation (${why})`);
+    });
+    if (attempt?.remoteJobId) await this.o.providers.registry.get(req.adapterId)?.discardDownload?.(attempt.remoteJobId).catch(() => undefined);
+  }
+
+  /** Annulation chez le fournisseur : true seulement si elle est documentée ET confirmée par sa réponse. */
+  private async tryRemoteCancel(adapter: GenerationProvider, cred: Credential, remoteJobId: string): Promise<boolean> {
+    if (!adapter.manifest.supportsCancel || !adapter.cancel) return false;
+    try { return (await adapter.cancel(cred, remoteJobId)).confirmed === true; } catch { return false; }
   }
 
   private async cancelRemote(req: RequestRow) {
     const adapter = this.o.providers.registry.get(req.adapterId);
     const attempt = await this.openAttempt(req.id);
-    if (!adapter?.cancel || !adapter.manifest.supportsCancel || !attempt?.remoteJobId) return;
+    if (!adapter || !attempt?.remoteJobId) return;
     try {
       const { credential } = await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId);
-      await adapter.cancel(credential, attempt.remoteJobId);
+      await this.tryRemoteCancel(adapter, credential, attempt.remoteJobId);
     } catch { /* annulation au mieux */ }
+  }
+
+  /** L'état ne change pas (déjà « annulée ») : l'évolution de l'issue est inscrite à la main dans l'historique (ajout seul). */
+  private async cancelEvent(tx: Tx, r: RequestRow, reason: string) {
+    await tx.insert(generationEvents).values({ requestId: r.id, fromStatus: "cancelled", toStatus: "cancelled", attemptNo: r.attemptCount, actor: "worker", reason: reason.slice(0, 300) });
   }
 
   /** Remet à plus tard sans changer d'état (tâche asynchrone en cours, ou réponse perdue à redemander). */

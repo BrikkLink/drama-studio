@@ -8,16 +8,16 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
   and, assetVersions, budgetOverrides, budgets, costRecords, desc, eq, generationAttempts, generationEvents, generationRequests,
-  generationResults, inArray, isNull, promptTemplateVersions, promptTemplates, sql, type Database,
+  generationResults, inArray, isNull, promptTemplateVersions, promptTemplates, refundRecords, sql, type Database,
 } from "@drama/database";
 import {
-  budgetCreateSchema, budgetUpdateSchema, generationCreateSchema, generationEstimateSchema, generationRetrySchema, unknownResolveSchema, GENERATION_STATUSES,
-  type CostNature, type CostSummary, type GenerationDetail, type GenerationInfo,
+  budgetCreateSchema, budgetUpdateSchema, generationCreateSchema, generationEstimateSchema, generationRetrySchema, refundDeclareSchema, unknownResolveSchema, GENERATION_STATUSES,
+  type CancelState, type CostNature, type CostSummary, type GenerationDetail, type GenerationInfo, type RefundInfo,
 } from "@drama/shared";
 import type { AppContext } from "../app.js";
 import { currentUser, requireUser } from "../lib/auth.js";
 import { logActivity } from "../lib/activity.js";
-import { budgetMessage, evaluateBudgets } from "../lib/budgets.js";
+import { OPEN, REFUND_PENDING, budgetMessage, evaluateBudgets } from "../lib/budgets.js";
 import { HttpError, badRequest, notFound } from "../lib/errors.js";
 import { ownedEpisode, ownedProject, ownedScene } from "../lib/ownership.js";
 import { ownedTemplate, previewTemplate, templateVersion } from "../lib/prompts.js";
@@ -124,6 +124,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
         cancelRequested: Boolean(r.cancelRequestedAt), lastErrorCode: r.lastErrorCode, lastErrorMessage: r.lastErrorMessage, budgetOverride: r.budgetOverride,
         video: r.kind === "video" ? pickVideo(r.params as Record<string, unknown>) : null,
         referencesSent: Array.isArray(r.referenceAssetVersionIds) ? (r.params as { video_mode?: string }).video_mode === "text" ? 0 : r.referenceAssetVersionIds.length : 0,
+        cancelState: (r.cancelState as CancelState | null) ?? null, watchUntil: r.watchUntil?.toISOString() ?? null,
         outcomeUnknown: r.outcomeUnknown, unknownResolution: (r.unknownResolution as GenerationInfo["unknownResolution"]) ?? null, unknownResolvedAt: r.unknownResolvedAt?.toISOString() ?? null,
         estimated: { amount: num(e?.amount), currency: e?.currency ?? "EUR", nature: r.costNature },
         createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
@@ -139,6 +140,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
       .from(generationResults).innerJoin(assetVersions, eq(assetVersions.id, generationResults.assetVersionId))
       .where(eq(generationResults.requestId, r.id)).orderBy(generationResults.position);
     const costs = await db.select().from(costRecords).where(eq(costRecords.requestId, r.id)).orderBy(costRecords.createdAt);
+    const refunds = await db.select().from(refundRecords).where(eq(refundRecords.requestId, r.id)).orderBy(refundRecords.seq);
     return {
       ...base!,
       attempts: attempts.map((a) => ({
@@ -149,8 +151,25 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
       results: results.map((x) => ({ position: x.position, assetId: x.assetId, assetVersion: x.version, mimeType: x.mime, kind: x.mime.split("/")[0] ?? "" })),
       costs: costs.map((c) => ({
         type: c.type, nature: c.nature, amount: num(c.amount), currency: c.currency, unit: c.unit, quantity: num(c.quantity),
-        source: c.source as "published" | "reported" | "unknown", attemptNo: attempts.find((a) => a.id === c.attemptId)?.attemptNo ?? null, createdAt: c.createdAt.toISOString(),
+        id: c.id, source: c.source as "published" | "reported" | "unknown", attemptNo: attempts.find((a) => a.id === c.attemptId)?.attemptNo ?? null, createdAt: c.createdAt.toISOString(),
+        ...refundView(c, refunds.filter((f) => f.costRecordId === c.id)),
       })),
+    };
+  }
+
+  /** Remboursement courant d'un coût (dernier état) et coût net : seul un remboursement CONFIRMÉ est déduit. */
+  function refundView(c: typeof costRecords.$inferSelect, rows: Array<typeof refundRecords.$inferSelect>): { refund: RefundInfo | null; net: number | null } {
+    const amount = num(c.amount);
+    if (c.type !== "actual") return { refund: null, net: null };
+    const last = rows[rows.length - 1];
+    if (!last) return { refund: null, net: amount };
+    const refunded = last.status === "confirmed" ? Number(last.amount) : 0;
+    return {
+      refund: {
+        status: last.status as RefundInfo["status"], amount: num(last.amount), source: last.source as RefundInfo["source"], note: last.note, at: last.createdAt.toISOString(),
+        history: rows.map((f) => ({ status: f.status as RefundInfo["status"], amount: num(f.amount), source: f.source, at: f.createdAt.toISOString() })),
+      },
+      net: amount === null ? null : Math.round((amount - refunded) * 1e10) / 1e10,
     };
   }
 
@@ -273,7 +292,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
       if (r.status === "succeeded" || r.status === "failed") throw new HttpError(409, "already_finished", "Cette génération est déjà terminée");
       if (r.status === "queued" && !r.leaseOwner) {
         await setActor(tx, "annulée par l'utilisateur (avant envoi)");
-        await tx.update(generationRequests).set({ status: "cancelled", cancelRequestedAt: new Date(), finishedAt: new Date() }).where(eq(generationRequests.id, r.id));
+        await tx.update(generationRequests).set({ status: "cancelled", cancelRequestedAt: new Date(), finishedAt: new Date(), cancelState: "before_submit" }).where(eq(generationRequests.id, r.id));
       } else if (!r.cancelRequestedAt) {
         // En cours chez le fournisseur : le moteur annule la tâche distante puis passe à « annulé ».
         await tx.update(generationRequests).set({ cancelRequestedAt: new Date(), nextRunAt: new Date() }).where(eq(generationRequests.id, r.id));
@@ -332,8 +351,11 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     const body = unknownResolveSchema.parse(req.body);
     await db.transaction(async (tx) => {
       const r = await owned(user.id, id, tx);
-      if (!r.outcomeUnknown || r.status !== "failed") throw new HttpError(409, "not_unknown_outcome", "Cette génération n'est pas en « résultat inconnu »");
+      const cancelledUnknown = r.status === "cancelled" && r.cancelState === "remote_unknown";
+      if (!r.outcomeUnknown || (r.status !== "failed" && !cancelledUnknown)) throw new HttpError(409, "not_unknown_outcome", "Cette génération n'est pas en « résultat inconnu »");
       if (r.unknownResolution) throw new HttpError(409, "already_resolved", "Ce résultat inconnu a déjà été tranché");
+      // Une génération annulée n'est jamais relancée d'ici : seulement « rien n'a tourné » ou « a tourné ».
+      if (cancelledUnknown && body.decision === "resubmit") throw new HttpError(409, "cancelled_no_resubmit", "Génération annulée : elle ne peut pas être relancée, seulement tranchée (exécutée ou non)");
       const [att] = await tx.select().from(generationAttempts)
         .where(and(eq(generationAttempts.requestId, r.id), eq(generationAttempts.errorCode, "unknown_outcome")))
         .orderBy(desc(generationAttempts.attemptNo)).limit(1);
@@ -343,7 +365,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
       if (body.decision === "resubmit") await engineCost(tx, r, att.id, "presumed");
       await tx.update(generationRequests).set({ unknownResolution: resolution, unknownResolvedAt: new Date() }).where(eq(generationRequests.id, r.id));
       await tx.insert(generationEvents).values({
-        requestId: r.id, fromStatus: "failed", toStatus: "failed", attemptNo: att.attemptNo, actor: "user",
+        requestId: r.id, fromStatus: r.status, toStatus: r.status, attemptNo: att.attemptNo, actor: "user",
         reason: body.decision === "not_executed" ? "résultat inconnu tranché : rien n'a été exécuté (déclaré par l'utilisateur)"
           : body.decision === "executed" ? "résultat inconnu tranché : exécuté sans résultat récupérable, coût confirmé"
           : "résultat inconnu : relance acceptée malgré le risque de doublon (coût présumé compté)",
@@ -354,6 +376,37 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     });
     await logActivity(db, req, "generation.resolve_unknown", { entityType: "generation", entityId: id, meta: { decision: body.decision } });
     return { generation: await detail(await owned(user.id, id)) };
+  });
+
+  /**
+   * Phase 4.5 bis — déclarer un remboursement constaté dans le relevé du fournisseur (ou son absence).
+   * Seul l'utilisateur peut le confirmer : aucun fournisseur actuel ne documente de confirmation automatique.
+   * Montant ≤ coût, même devise, état final définitif (contrôlés aussi par la base). Propriétaire vérifié.
+   */
+  app.post("/api/costs/:id/refund", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const body = refundDeclareSchema.parse(req.body);
+    const requestId = await db.transaction(async (tx) => {
+      const [c] = await tx.select().from(costRecords).where(and(eq(costRecords.id, id), eq(costRecords.ownerId, user.id))).limit(1).for("update");
+      if (!c) throw notFound("Coût introuvable");
+      if (c.type !== "actual" || c.amount === null) throw new HttpError(409, "not_refundable", "Seul un coût réel chiffré peut être remboursé");
+      const [last] = await tx.select().from(refundRecords).where(eq(refundRecords.costRecordId, c.id)).orderBy(desc(refundRecords.seq)).limit(1);
+      if (last && last.status !== "unknown") throw new HttpError(409, "refund_final", "Le remboursement de ce coût est déjà tranché");
+      if (body.decision === "confirmed" && body.amount > Number(c.amount) + 1e-10) throw badRequest("refund_above_cost", "Le remboursement ne peut pas dépasser le coût");
+      await tx.insert(refundRecords).values({
+        ownerId: user.id, requestId: c.requestId, costRecordId: c.id, nature: c.nature, status: body.decision,
+        amount: body.decision === "confirmed" ? String(body.amount) : null, currency: c.currency, source: "user", note: body.note ?? null,
+      });
+      const [r] = await tx.select().from(generationRequests).where(eq(generationRequests.id, c.requestId)).limit(1);
+      await tx.insert(generationEvents).values({
+        requestId: c.requestId, fromStatus: r!.status, toStatus: r!.status, attemptNo: r!.attemptCount, actor: "user",
+        reason: body.decision === "confirmed" ? `remboursement constaté : ${body.amount} ${c.currency}` : "aucun remboursement constaté",
+      });
+      return c.requestId;
+    });
+    await logActivity(db, req, "cost.refund", { entityType: "generation", entityId: requestId, meta: { decision: body.decision } });
+    return { generation: await detail(await owned(user.id, requestId)) };
   });
 
   /** Coût de la tentative en cause (même calcul et même devise que le moteur ; une seule ligne par tentative). */
@@ -373,7 +426,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     for (const b of rows) {
       const [c] = (await evaluateBudgets(db, userId, { projectId: b.projectId, episodeId: b.episodeId }, b.nature, 0, { currency: b.currency })).filter((x) => x.budgetId === b.id);
       out.push({ id: b.id, scope: b.scope, projectId: b.projectId, episodeId: b.episodeId, period: b.period, nature: b.nature, limitAmount: Number(b.limitAmount),
-        currency: b.currency, targetName: c?.targetName ?? null, spent: c?.spent ?? 0, presumed: c?.presumed ?? 0, committed: c?.committed ?? 0 });
+        currency: b.currency, targetName: c?.targetName ?? null, spent: c?.spent ?? 0, refunded: c?.refunded ?? 0, refundPending: c?.refundPending ?? 0, presumed: c?.presumed ?? 0, committed: c?.committed ?? 0 });
     }
     return out;
   };
@@ -434,20 +487,25 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     for (const nature of ["real", "simulated"] as const) if (!groups.some((g) => g.nature === nature && g.currency === "EUR")) groups.push({ nature, currency: "EUR" });
     groups.sort((x, y) => (x.nature === y.nature ? x.currency.localeCompare(y.currency) : x.nature === "real" ? -1 : 1));
     for (const { nature, currency } of groups) {
-      const [t] = (await db.execute<{ actual: string | null; presumed: string | null; open: string | null; unknown: number; unresolved: number }>(sql`
+      const [t] = (await db.execute<{ actual: string | null; refunded: string | null; refund_pending: string | null; presumed: string | null; open: string | null; unknown: number; unresolved: number }>(sql`
         select (select sum(amount) from cost_records c where c.owner_id = ${user.id} and c.type = 'actual' and c.source <> 'presumed' and c.nature = ${nature} and c.currency = ${currency} ${scope}) as actual,
+               (select sum(f.amount) from refund_records f join cost_records c on c.id = f.cost_record_id
+                 where f.owner_id = ${user.id} and f.status = 'confirmed' and c.nature = ${nature} and c.currency = ${currency} ${scope}) as refunded,
+               (select sum(c.amount) from cost_records c where c.owner_id = ${user.id} and c.type = 'actual' and c.nature = ${nature} and c.currency = ${currency} ${scope} and ${REFUND_PENDING}) as refund_pending,
                (select sum(amount) from cost_records c where c.owner_id = ${user.id} and c.type = 'actual' and c.source = 'presumed' and c.nature = ${nature} and c.currency = ${currency} ${scope}) as presumed,
                (select sum(c.amount) from cost_records c join generation_requests r on r.id = c.request_id
                  where c.owner_id = ${user.id} and c.type = 'estimated' and c.nature = ${nature} and c.currency = ${currency}
-                   and (r.status in ('queued','preparing','running') or (r.status = 'failed' and r.outcome_unknown and r.unknown_resolution is null)) ${scope}) as open,
+                   and ${OPEN} ${scope}) as open,
                (select count(*)::int from cost_records c where c.owner_id = ${user.id} and c.nature = ${nature} and c.currency = ${currency} and c.amount is null ${scope}) as unknown,
                (select count(*)::int from generation_requests r join cost_records c on c.request_id = r.id and c.type = 'estimated'
-                 where r.owner_id = ${user.id} and r.cost_nature = ${nature} and c.currency = ${currency} and r.status = 'failed' and r.outcome_unknown and r.unknown_resolution is null ${scope}) as unresolved`)).rows;
+                 where r.owner_id = ${user.id} and r.cost_nature = ${nature} and c.currency = ${currency} and r.status in ('failed','cancelled') and r.outcome_unknown and r.unknown_resolution is null ${scope}) as unresolved`)).rows;
       const by = (await db.execute<{ adapter_id: string; model_id: string; actual: string; n: number }>(sql`
         select adapter_id, model_id, coalesce(sum(amount), 0) as actual, count(*)::int as n from cost_records c
         where c.owner_id = ${user.id} and c.type = 'actual' and c.source <> 'presumed' and c.nature = ${nature} and c.currency = ${currency} ${scope}
         group by adapter_id, model_id order by 3 desc`)).rows;
-      out.push({ nature, currency, estimatedOpen: Number(t?.open ?? 0), actual: Number(t?.actual ?? 0), presumed: Number(t?.presumed ?? 0),
+      const actual = Number(t?.actual ?? 0), refunded = Number(t?.refunded ?? 0);
+      out.push({ nature, currency, estimatedOpen: Number(t?.open ?? 0), actual, presumed: Number(t?.presumed ?? 0),
+        refunded, refundPending: Number(t?.refund_pending ?? 0), net: Math.round((actual - refunded) * 1e10) / 1e10,
         unknownCount: t?.unknown ?? 0, unresolvedUnknown: t?.unresolved ?? 0,
         byProvider: by.map((x) => ({ adapterId: x.adapter_id, modelId: x.model_id, actual: Number(x.actual), count: x.n })) });
     }

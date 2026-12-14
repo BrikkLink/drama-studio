@@ -139,16 +139,58 @@ with sync_playwright() as p:
     status = page.evaluate(f"async () => (await (await fetch('/api/characters/{seed['char']}')).json()).references.find(r => r.kind === 'front').versions.map(v => v.status)")
     assert status == ["validated"], status
 
+    # --- 4 bis (phase 4.5 bis). Annulation pendant la génération : PixVerse ne sait pas annuler → suivi arrêté,
+    #     observation, puis « terminée malgré l'annulation » (coût dû, vidéo gardée en brouillon).
+    prepare("longue scène #polls:10")
+    page.get_by_label("Départ").select_option("text")
+    page.get_by_label("Durée").select_option("1")
+    launch_and_wait()
+    page.get_by_test_id("launch-panel").get_by_role("button", name="Confirmer").click()
+    page.wait_for_url(f"{BASE}/production/**")
+    expect(page.get_by_test_id("generation-status")).to_have_text("En cours", timeout=15000)
+    page.get_by_role("button", name="Annuler").click()
+    expect(page.get_by_test_id("cancel-state")).to_contain_text("observée", timeout=15000)
+    shot(page, "video-6-annulee-observee")
+    expect(page.get_by_test_id("cancel-state")).to_contain_text("malgré l'annulation", timeout=30000)
+    expect(page.get_by_test_id("generation-result").locator("video")).to_be_visible()
+    expect(page.get_by_test_id("actual-cost")).to_contain_text("$")
+    shot(page, "video-7-terminee-malgre")
+
+    # --- 4 ter. Refus de modération après débit : remboursement « inconnu » (rien déduit), puis constaté à la main.
+    prepare("refus #moderation")
+    page.get_by_label("Départ").select_option("text")
+    page.get_by_label("Durée").select_option("1")
+    launch_and_wait()
+    page.get_by_test_id("launch-panel").get_by_role("button", name="Confirmer").click()
+    page.wait_for_url(f"{BASE}/production/**")
+    expect(page.get_by_test_id("generation-status")).to_have_text("Échoué", timeout=30000)
+    row = page.get_by_test_id("refund-row")
+    expect(row.get_by_test_id("refund-status")).to_contain_text("Remboursement inconnu")
+    expect(row).to_contain_text("Coût net 0,04")
+    shot(page, "video-8-remboursement-inconnu")
+    row.get_by_role("button", name="Remboursement constaté…").click()
+    row.get_by_label("Montant remboursé").fill("0,04")
+    row.get_by_role("button", name="Enregistrer").click()
+    expect(row.get_by_test_id("refund-status")).to_contain_text("Remboursement confirmé")
+    expect(row).to_contain_text("Coût net 0,00")
+    expect(row.get_by_role("button", name="Aucun remboursement")).to_have_count(0)  # état final
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth"), "débordement horizontal"
+    shot(page, "video-9-remboursement-confirme")
+
     # --- 5. Même application sur Chrome PC
     desk = browser.new_context(viewport={"width": 1366, "height": 900}, storage_state=ctx.storage_state())
     dp = desk.new_page()
     dp.on("pageerror", lambda e: errors.append(str(e)))
     dp.goto(BASE + "/production")
-    expect(dp.get_by_test_id("generation-list").locator("li")).to_have_count(3)
-    dp.get_by_test_id("generation-list").locator("li").first.click()
-    expect(dp.get_by_test_id("generation-result").locator("video")).to_be_visible()
+    expect(dp.get_by_test_id("generation-list").locator("li")).to_have_count(5)
+    dp.get_by_test_id("generation-list").locator("li").first.click()  # la plus récente : refus de modération remboursé
+    expect(dp.get_by_test_id("refund-row").get_by_test_id("refund-status")).to_contain_text("Remboursement confirmé")
     shot(dp, "video-5-pc")
+    # Réglages → coûts : le net tient compte du remboursement CONFIRMÉ seulement.
+    dp.goto(BASE + "/settings")
+    expect(dp.get_by_test_id("cost-summary")).to_contain_text("remboursé (confirmé)")
+    shot(dp, "video-10-pc-couts")
 
     assert not errors, errors
-    print("OK — vidéo PixVerse (faux serveur local) : 9:16, 16:9, depuis image de référence ; téléphone + PC ; aucun appel réel")
+    print("OK — vidéo PixVerse (faux serveur local) : 9:16, 16:9, image de référence, annulation observée, remboursement ; téléphone + PC ; aucun appel réel")
     browser.close()

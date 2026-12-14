@@ -5,7 +5,7 @@ export { simulatedMp4, simulatedPng, simulatedWav } from "./simmedia.js";
 export { createCloudflareProvider } from "./cloudflare.js";
 export { createHuggingFaceProvider } from "./huggingface.js";
 export { createPixverseProvider, classifyPixverse, pixverseOptions, pixverseCreditsPerSecond } from "./pixverse.js";
-export { classifyNetworkError, classifyStatus, type HttpDeps } from "./http.js";
+export { classifyNetworkError, classifyStatus, downloadToFile, discardDownloadFiles, type HttpDeps } from "./http.js";
 
 import { createCloudflareProvider } from "./cloudflare.js";
 import { createFakeProvider } from "./fake.js";
@@ -30,6 +30,8 @@ export interface RegistryOptions {
   maxResponseBytes?: number;
   /** Taille maximale d'une vidéo reçue (PixVerse). */
   maxVideoBytes?: number;
+  /** Dossier des téléchargements de vidéos en cours (phase 4.5 bis). */
+  downloadDir?: string;
   /** TESTS uniquement (avec des origines de remplacement) : intervalle minimal d'interrogation abaissé. */
   minPollIntervalSec?: number;
 }
@@ -53,6 +55,7 @@ export function createRegistry(opts: RegistryOptions): Map<string, GenerationPro
       origin: (real) => override ?? real,
       timeoutMs: opts.timeoutMs ?? 120_000,
       maxResponseBytes: opts.maxResponseBytes ?? 20 * 1024 * 1024,
+      ...(opts.downloadDir ? { downloadDir: opts.downloadDir } : {}),
     };
     if (id === "cloudflare") list.push(createCloudflareProvider(deps));
     else if (id === "huggingface") list.push(createHuggingFaceProvider(deps));
@@ -70,6 +73,8 @@ export function assertManifest(m: ProviderManifest): void {
   for (const k of ["async", "referenceImages", "progress", "reportsActualCost", "freeConnectionCheck"] as const) need(m.capabilities?.[k], `capabilities.${k}`);
   for (const k of ["maxPromptChars", "maxOutputsPerRequest", "requestsPerMinute", "freeAllocation", "requestTimeoutSec", "maxResultBytes", "minPollIntervalSec"] as const) need(m.limits?.[k], `limits.${k}`);
   need(m.supportsIdempotency, "supportsIdempotency"); need(m.supportsCancel, "supportsCancel");
+  need(m.billing?.chargedAtSubmit, "billing.chargedAtSubmit"); need(m.billing?.failedTaskRefund, "billing.failedTaskRefund"); need(m.billing?.refundConfirmation, "billing.refundConfirmation");
+  if (m.billing?.chargedAtSubmit && m.billing.failedTaskRefund === "not_applicable") missing.push("billing incohérent (débit à la création mais remboursement « sans objet »)");
   need(m.network?.hosts, "network.hosts"); need(m.usageTerms, "usageTerms"); need(m.notes, "notes");
   need(m.evidence?.confirmed, "evidence.confirmed"); need(m.evidence?.assumptions, "evidence.assumptions");
   if (!m.simulated && !m.evidence?.confirmed?.length) missing.push("evidence.confirmed (fournisseur réel : sources officielles exigées)");

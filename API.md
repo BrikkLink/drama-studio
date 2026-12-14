@@ -151,3 +151,11 @@ Nouveaux champs de génération : `outcomeUnknown`, `unknownResolution`, `unknow
 | GET | `/api/generations/:id` et liste | `video` (options retenues) et `referencesSent` (0 en mode texte) |
 | GET | `/api/providers/models` | `capabilities.video` : durées, résolutions, formats, modes, valeurs par défaut |
 | GET | `/api/providers` | `limits.minPollIntervalSec` ; PixVerse listé seulement si `REAL_PROVIDERS` le contient |
+
+## Phase 4.5 bis
+| Méthode | Route | Rôle |
+|---|---|---|
+| POST | `/api/costs/:id/refund` | déclarer un remboursement constaté : `{decision:"confirmed", amount, note?}` ou `{decision:"refused", note?}` ; 404 hors du compte, 409 `not_refundable` (coût estimé ou non chiffré), 400 `refund_above_cost`, 409 `refund_final` |
+| POST | `/api/generations/:id/cancel` | annulation avant envoi → `cancelState: "before_submit"` ; sinon le moteur fixe l'issue précise |
+| POST | `/api/generations/:id/resolve-unknown` | accepte aussi une annulée en `remote_unknown` (`not_executed` / `executed` ; `resubmit` → 409 `cancelled_no_resubmit`) |
+Nouveaux champs : génération `cancelState`, `watchUntil` ; coût `id`, `refund` (`status`, `amount`, `source`, `note`, `history`), `net` ; résumé des coûts `refunded`, `refundPending`, `net` ; budgets `refunded`, `refundPending` (`spent` = constaté − remboursements confirmés).

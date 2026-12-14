@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.1 — 14/12/2026 — Clôture 4.5 (« 4.5 bis ») : PixVerse revérifié, téléchargements en flux, annulation précise, remboursements
+- **PixVerse revérifié** : endpoints confirmés ; contradiction officielle sur l'`Ai-trace-id` documentée (version prudente gardée) ; hôte des vidéos non documenté par PixVerse → reste une **hypothèse** (vu seulement dans les exemples Cloudflare) ; aucune annulation documentée ; relevé d'usage sans type « remboursement » documenté.
+- **Téléchargement en flux** vers un fichier temporaire, reprise vérifiée (Range + If-Range + ETag), jamais de mélange, nettoyage ; plus aucune vidéo gardée entière en mémoire.
+- **Annulation** : 6 issues précises, observation en lecture seule de la tâche distante quand le fournisseur ne sait pas annuler ; une tâche bloquée sans annulation confirmée donne « résultat inconnu » au lieu d'être relancée (**changement de comportement**, pour éviter deux exécutions).
+- **Remboursements** (migration **0009**, ajouts seuls) : coût initial, remboursement inconnu / confirmé / refusé, coût net ; jamais déduit sans confirmation ; garde-fous dans la base.
+- **Changement de comportement signalé** : un fournisseur qui débite à l'acceptation (PixVerse) garde désormais son débit annoncé après un échec (avant : aucun coût compté) — plus fidèle à son relevé.
+- Interface : issue d'annulation, bloc « Remboursements » (constater un montant ou « aucun »), net dans les réglages et les budgets.
+- Tests : backend 326/326 ; navigateur 10/10.
+- Plan de la phase 4.6 (voix) préparé : `docs/PHASE_4_6_PLAN.md` (non commencé).
+
 ## 0.9.0 — 14/12/2026 — Phase 4.5 : vidéo PixVerse (testée contre faux serveur uniquement)
 - Adaptateur `pixverse` (V6) écrit d'après la documentation officielle, **désactivé par défaut** : texte → vidéo et image → vidéo, 1 à 15 s, 360p à 1080p, 8 formats (9:16 par défaut) ; aucune clé réelle, aucun appel réel, aucun crédit.
 - **Options vidéo normalisées** (durée, résolution, format, départ texte/image) déclarées par chaque modèle et vérifiées par l'API avant toute tâche ; traduction propre à chaque adaptateur → fournisseur vidéo remplaçable.

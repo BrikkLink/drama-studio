@@ -164,6 +164,9 @@ export interface PixverseTask {
 }
 export interface FakePixverse extends FakeServer {
   tasks: Map<number, PixverseTask>;
+  /** Phase 4.5 bis : chaque requête de téléchargement (en-tête Range reçu, statut, octets envoyés, coupée ou non). */
+  downloads: Array<{ id: number; range: string | null; ifRange: string | null; status: number; sent: number; cut: boolean }>;
+  videoOf: (id: number) => Buffer | undefined;
   uploads: Array<{ imgId: number; bytes: Buffer; mime: string }>;
   traceIds: string[];
 }
@@ -175,6 +178,9 @@ export async function startFakePixverse(): Promise<FakePixverse> {
   const uploads: FakePixverse["uploads"] = [];
   const traceIds: string[] = [];
   let nextVideo = 380000000; let nextImg = 9100;
+  const downloads: FakePixverse["downloads"] = [];
+  const videos = new Map<number, Buffer>();
+  const cutsDone = new Map<number, number>();
   const pv = (res: http.ServerResponse, errCode: number, resp: unknown, status = 200) => json(res, status, { ErrCode: errCode, ErrMsg: errCode ? "erreur simulée" : "Success", Resp: resp });
   const s = await start(async (req, res, raw, srv) => {
     const url = (req.url ?? "").split("?")[0]!;
@@ -184,8 +190,44 @@ export async function startFakePixverse(): Promise<FakePixverse> {
       const t = tasks.get(Number(media[1]));
       if (!t) return json(res, 404, {});
       if (t.outcome === "notvideo") { res.writeHead(200, { "content-type": "video/mp4" }); res.end("pas une vidéo"); return; }
-      res.writeHead(200, { "content-type": "video/mp4" });
-      res.end(realVideo(`${t.id}`, t.kind === "image" ? "1:1" : t.aspect, t.duration));
+      // Vidéo énorme envoyée en flux SANS Content-Length (contrôle de taille pendant la lecture).
+      if (/#bigvideo/.test(t.prompt)) {
+        res.writeHead(200, { "content-type": "video/mp4" });
+        const chunk = Buffer.alloc(256 * 1024, 7);
+        let sent = 0;
+        const pump = () => { while (sent < 64 * 1024 * 1024) { sent += chunk.length; if (!res.write(chunk)) { res.once("drain", pump); return; } } res.end(); };
+        res.on("close", () => downloads.push({ id: t.id, range: null, ifRange: null, status: 200, sent, cut: false }));
+        pump();
+        return;
+      }
+      if (!videos.has(t.id)) videos.set(t.id, realVideo(`${t.id}`, t.kind === "image" ? "1:1" : t.aspect, t.duration));
+      let body = videos.get(t.id)!;
+      const cuts = cutsDone.get(t.id) ?? 0;
+      // #changed : le contenu change après la 1re coupure (la reprise doit repartir de zéro, jamais mélanger).
+      if (/#changed/.test(t.prompt) && cuts > 0) body = Buffer.concat([realVideo(`${t.id}-v2`, t.kind === "image" ? "1:1" : t.aspect, t.duration)]);
+      const etag = /#noetag/.test(t.prompt) ? null : `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`;
+      const range = typeof req.headers.range === "string" ? req.headers.range : null;
+      const ifRange = typeof req.headers["if-range"] === "string" ? req.headers["if-range"] : null;
+      let start = 0;
+      const m = range ? /^bytes=(\d+)-$/.exec(range) : null;
+      const honour = m && !/#norange/.test(t.prompt) && etag !== null && ifRange === etag;
+      if (honour) start = Number(m![1]);
+      if (start >= body.length && honour) { res.writeHead(416, { "content-range": `bytes */${body.length}` }); res.end(); downloads.push({ id: t.id, range, ifRange, status: 416, sent: 0, cut: false }); return; }
+      const status = honour ? 206 : 200;
+      const part = body.subarray(start);
+      res.writeHead(status, { "content-type": "video/mp4", "content-length": String(part.length), "accept-ranges": "bytes",
+        ...(etag ? { etag } : {}), ...(honour ? { "content-range": `bytes ${start}-${body.length - 1}/${body.length}` } : {}) });
+      // #cut:N (#cuts:K, défaut 1) : la connexion est coupée après N octets, les K premières fois.
+      const cutAt = /#cut:(\d+)/.exec(t.prompt);
+      const maxCuts = Number(/#cuts:(\d+)/.exec(t.prompt)?.[1] ?? 1);
+      if (cutAt && cuts < maxCuts) {
+        cutsDone.set(t.id, cuts + 1);
+        const n = Math.min(Number(cutAt[1]), part.length - 1);
+        res.write(part.subarray(0, n), () => { downloads.push({ id: t.id, range, ifRange, status, sent: n, cut: true }); setTimeout(() => res.socket?.destroy(), 20); });
+        return;
+      }
+      downloads.push({ id: t.id, range, ifRange, status, sent: part.length, cut: false });
+      res.end(part);
       return;
     }
     const trace = req.headers["ai-trace-id"];
@@ -238,5 +280,5 @@ export async function startFakePixverse(): Promise<FakePixverse> {
     }
     return json(res, 404, { ErrCode: 404 });
   });
-  return Object.assign(s, { tasks, uploads, traceIds });
+  return Object.assign(s, { tasks, uploads, traceIds, downloads, videoOf: (id: number) => videos.get(id) });
 }

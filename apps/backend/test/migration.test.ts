@@ -38,7 +38,7 @@ async function fingerprints(names: string[]) {
 }
 
 const NEW_TABLES = ["budget_overrides", "budgets", "cost_records", "generation_attempts", "generation_events", "generation_requests", "generation_results",
-  "prompt_template_versions", "prompt_templates", "provider_accounts", "provider_credentials", "provider_models"].sort();
+  "prompt_template_versions", "prompt_templates", "provider_accounts", "provider_credentials", "provider_models", "refund_records"].sort();
 
 describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
   let before: Awaited<ReturnType<typeof fingerprints>>;
@@ -116,7 +116,7 @@ describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
   });
 });
 
-describe("migrations 0007 et 0008 sur une base en 0006 REMPLIE de générations et de coûts", () => {
+describe("migrations 0007 à 0009 sur une base en 0006 REMPLIE de générations et de coûts", () => {
   it("données de génération et coûts existants intacts ; montants conservés à l'identique ; nouvelles règles actives", async () => {
     await pool.query("drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;");
     const dir = await mkdtemp(path.join(tmpdir(), "drama-mig7-"));
@@ -164,8 +164,11 @@ describe("migrations 0007 et 0008 sur une base en 0006 REMPLIE de générations 
     expect((await pool.query("select amount::float as a from cost_records order by type")).rows).toEqual(amounts);
     expect((await pool.query("select md5(string_agg(x::text, '|')) as m from (select id, request_id, attempt_no, status, submit_key, remote_job_id, submit_tries, worker_id, started_at, submitted_at, finished_at, error_code, error_message, retryable from generation_attempts order by id) x")).rows[0].m).toBe(attemptsBefore);
     // generation_requests : mêmes lignes, nouvelles colonnes à leurs valeurs sûres.
-    expect((await pool.query("select status, outcome_unknown, unknown_resolution from generation_requests")).rows)
-      .toEqual([{ status: "succeeded", outcome_unknown: false, unknown_resolution: null }]);
+    expect((await pool.query("select status, outcome_unknown, unknown_resolution, cancel_state, watch_until from generation_requests")).rows)
+      .toEqual([{ status: "succeeded", outcome_unknown: false, unknown_resolution: null, cancel_state: null, watch_until: null }]);
+    // 0009 : journal des remboursements créé vide ; un état d'annulation n'est accepté que sur une demande annulée.
+    expect((await pool.query("select count(*)::int as n from refund_records")).rows[0].n).toBe(0);
+    await expect(pool.query("update generation_requests set cancel_state = 'watching', watch_until = now() where id = $1", [ok])).rejects.toMatchObject({ code: "23514" });
     // Nouvelles règles : un coût de nature différente de sa demande est refusé ; un montant à 7 décimales est conservé.
     await expect(pool.query(`insert into cost_records (owner_id, request_id, adapter_id, model_id, type, nature, amount, source) values ($1, $2, 'x', 'y', 'estimated', 'real', 1, 'published')`, [u, ok]))
       .rejects.toMatchObject({ code: expect.stringMatching(/23505|23503/) });

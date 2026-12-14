@@ -105,8 +105,16 @@ export interface ProviderManifest {
   models: ModelSpec[];
   /** Le fournisseur reconnaît une clé d'idempotence : une même clé ne lance jamais deux exécutions. */
   supportsIdempotency: boolean;
-  /** Le fournisseur sait annuler une tâche en cours. */
+  /** Le fournisseur sait annuler une tâche en cours (documenté). */
   supportsCancel: boolean;
+  /**
+   * Phase 4.5 bis — facturation déclarée explicitement :
+   *  chargedAtSubmit : le fournisseur débite dès l'acceptation d'une tâche (coût annoncé à la création), même si elle échoue ensuite ;
+   *  failedTaskRefund : après un échec côté fournisseur, un remboursement est « possible » (jamais considéré comme acquis),
+   *                     « none » (jamais remboursé) ou « not_applicable » (rien n'est débité avant le résultat) ;
+   *  refundConfirmation : « manual » = seul l'utilisateur peut confirmer, en lisant le relevé du fournisseur.
+   */
+  billing: { chargedAtSubmit: boolean; failedTaskRefund: "possible" | "none" | "not_applicable"; refundConfirmation: "manual" | "none" };
   capabilities: ProviderCapabilities;
   limits: ProviderLimits;
   /** Seuls hôtes que l'adaptateur contacte (aucune URL fournie par un utilisateur ou une réponse). */
@@ -167,7 +175,12 @@ export interface GenerationInput {
 export interface CostEstimate { currency: PriceRule["currency"]; amount: number; unit: PriceRule["unit"]; quantity: number }
 export interface ActualCost { currency: PriceRule["currency"]; amount: number }
 
-export interface ResultFile { mime: string; bytes: Uint8Array }
+/**
+ * Fichier produit. Petits fichiers (images) : en mémoire (`bytes`). Phase 4.5 bis — vidéos : écrites EN FLUX sur disque
+ * (`path`, fichier temporaire du dossier de téléchargement) ; le moteur les fait entrer par le même circuit Asset Vault
+ * puis supprime le fichier temporaire. Aucune vidéo n'est gardée entière en mémoire.
+ */
+export type ResultFile = { mime: string; bytes: Uint8Array; path?: undefined } | { mime: string; path: string; size: number; bytes?: undefined };
 
 export type SubmitResult =
   | { state: "done"; files: ResultFile[]; cost?: ActualCost }
@@ -187,7 +200,9 @@ export interface GenerationProvider {
   estimate(input: GenerationInput): CostEstimate | null;
   submit(cred: Credential, input: GenerationInput, idempotencyKey: string): Promise<SubmitResult>;
   poll(cred: Credential, remoteJobId: string): Promise<PollResult>;
-  /** Annulation au mieux (si supportsCancel). */
-  cancel?(cred: Credential, remoteJobId: string): Promise<void>;
+  /** Annulation (si supportsCancel). `confirmed` = le fournisseur a confirmé l'arrêt ; sinon la tâche continue peut-être. */
+  cancel?(cred: Credential, remoteJobId: string): Promise<{ confirmed: boolean }>;
+  /** Phase 4.5 bis : supprime les téléchargements partiels d'une tâche (fin définitive, abandon). Sans effet chez le fournisseur. */
+  discardDownload?(remoteJobId: string): Promise<void>;
   classifyError(err: unknown): ProviderError;
 }

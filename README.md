@@ -3,7 +3,7 @@
 Studio personnel de production audiovisuelle assistée par IA (mini-séries, films courts, contenus verticaux).
 100 % cloud, piloté depuis un smartphone (PWA installable).
 
-**Statut : Phase 4.5 — vidéo PixVerse (texte et image de référence → vidéo) écrite et testée contre un faux serveur local (désactivée, aucun appel réel), en attente de validation.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Statut : Phase 4.5 bis — clôture de la vidéo PixVerse (téléchargements en flux avec reprise, annulation précise, remboursements), testée contre un faux serveur local (désactivée, aucun appel réel), en attente de validation avant la 4.6.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Ce qui fonctionne aujourd'hui
 - Compte administrateur (le 1er inscrit), connexion par session sécurisée
@@ -17,6 +17,7 @@ Studio personnel de production audiovisuelle assistée par IA (mini-séries, fil
 - Moteur de génération (Production Room) : file fiable dans PostgreSQL, reprise après redémarrage sans doublon ni double facturation, budgets par compte / projet / épisode, coûts estimés, réels et simulés séparés — **fournisseurs simulés uniquement, aucun crédit consommé**
 - Vrais adaptateurs d'images Cloudflare Workers AI et Hugging Face : **désactivés par défaut**, testés uniquement contre de faux serveurs locaux ; « résultat inconnu » avec résolution contrôlée ; travailleur de génération séparable (`dist/worker.js`)
 - Vidéo PixVerse (désactivée, faux serveur uniquement) : 9:16 / 16:9 / carré, durée, résolution, départ depuis le texte ou depuis l'image de référence validée d'un personnage ; options vidéo neutres pour pouvoir changer de fournisseur
+- Annulation suivie jusqu'au bout (même chez un fournisseur qui ne sait pas annuler) et remboursements comptés seulement une fois confirmés
 - Une seule application responsive : téléphone (S26) et Chrome sur PC
 - Dashboard avec chiffres réels uniquement
 

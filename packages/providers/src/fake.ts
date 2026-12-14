@@ -18,6 +18,9 @@
  *   [[incomplete]]        terminé sans aucun fichier               [[corrupt]]  fichier illisible
  *   [[poll_fail:<code>]]  l'interrogation échoue                   [[cost:X]]   coût réel rapporté X (au lieu de l'estimation)
  *   [[async]]             force l'asynchrone sur un modèle synchrone
+ *   [[charge:X]]          coût X annoncé (débité) dès l'acceptation de la tâche, comme PixVerse (Resp.credits)
+ *   [[nocancel]]          l'annulation n'est pas confirmée : la tâche continue « chez le fournisseur »
+ *   [[after_cancel:failed]] après une annulation non confirmée, la tâche échoue au lieu de se terminer
  * Prix simulés (marqués « simulé », jamais des dépenses réelles) : 0,04 €/image, 0,05 €/s de vidéo, 0,03 €/1 000 caractères.
  */
 import { createHash, randomUUID } from "node:crypto";
@@ -45,6 +48,7 @@ interface SimJob {
   executions: number; submitCalls: number; pollsDone: number; pollsNeeded: number | null; // null = bloquée
   outcome: "done" | "failed"; failCode?: ProviderErrorCode; pollFail?: ProviderErrorCode;
   incomplete: boolean; corrupt: boolean; cost: number | null; cancelled: boolean; async: boolean;
+  charge?: number; noCancel?: boolean; failAfterCancel?: boolean; cancelAsked?: boolean;
 }
 interface SimState { jobs: Record<string, SimJob>; failCounters: Record<string, number> }
 
@@ -110,7 +114,7 @@ export function createFakeProvider(opts: { id: string; label: string; kinds: Gen
   };
   const reply = (job: SimJob): SubmitResult => {
     if (job.outcome === "failed") return { state: "failed", error: providerError(job.failCode!, job.failCode === "rate_limited" ? 1 : undefined) };
-    if (job.async) return { state: "queued", remoteJobId: job.remoteJobId };
+    if (job.async) return { state: "queued", remoteJobId: job.remoteJobId, ...(job.charge !== undefined ? { cost: { currency: "EUR", amount: job.charge } } : {}) };
     return { state: "done", files: filesOf(job), ...(job.cost !== null ? { cost: { currency: "EUR", amount: job.cost } } : {}) };
   };
 
@@ -119,6 +123,8 @@ export function createFakeProvider(opts: { id: string; label: string; kinds: Gen
       id: opts.id, label: opts.label, kinds: opts.kinds, auth: "api_key", simulated: true, models,
       credentialFields: [{ name: "apiKey", label: "Clé de test", secret: true, pattern: "^\\S{6,200}$", help: "fake_ok… pour une clé acceptée" }],
       supportsIdempotency: opts.idempotent ?? true, supportsCancel: true,
+      // Comme un fournisseur vidéo prépayé : avec [[charge:X]], X est débité dès l'acceptation et un échec peut être remboursé.
+      billing: { chargedAtSubmit: true, failedTaskRefund: "possible", refundConfirmation: "manual" },
       capabilities: { async: opts.kinds.some((k) => k !== "image"), referenceImages: true, progress: true, reportsActualCost: true, freeConnectionCheck: true },
       limits: { maxPromptChars: 20000, maxOutputsPerRequest: 1, requestsPerMinute: null, freeAllocation: "illimité (simulé)", requestTimeoutSec: 60, maxResultBytes: 10 * 1024 * 1024, minPollIntervalSec: null },
       network: { hosts: [] }, usageTerms: "Simulation : aucun fichier réel, aucun crédit", notes: ["Adaptateur de test : ne contacte personne"],
@@ -168,6 +174,8 @@ export function createFakeProvider(opts: { id: string; label: string; kinds: Gen
         outcome: failCode ? "failed" : "done", failCode, pollFail: marker(p, "poll_fail")?.[1] as ProviderErrorCode | undefined,
         incomplete: Boolean(marker(p, "incomplete")), corrupt: Boolean(marker(p, "corrupt")),
         cost: costMark?.[1] !== undefined ? Number(costMark[1]) : (est?.amount ?? null), cancelled: false, async: isAsync && !failCode,
+        ...(marker(p, "charge")?.[1] !== undefined ? { charge: Number(marker(p, "charge")![1]) } : {}),
+        noCancel: Boolean(marker(p, "nocancel")), failAfterCancel: marker(p, "after_cancel")?.[1] === "failed",
       };
       state.jobs[idempotencyKey] = job;
       store.write(state);                              // l'exécution est comptée AVANT la réponse (comme un vrai service)
@@ -185,16 +193,22 @@ export function createFakeProvider(opts: { id: string; label: string; kinds: Gen
       if (job.pollFail) return { state: "failed", error: providerError(job.pollFail) };
       job.pollsDone += 1;
       store.write(state);
+      if (job.cancelAsked && job.failAfterCancel) return { state: "failed", error: providerError("provider_5xx") };
       if (job.pollsNeeded === null || job.pollsDone < job.pollsNeeded) {
         return { state: "running", ...(job.pollsNeeded ? { progress: Math.round((job.pollsDone / job.pollsNeeded) * 100) / 100 } : {}) };
       }
-      return { state: "done", files: filesOf(job), ...(job.cost !== null ? { cost: { currency: "EUR", amount: job.cost } } : {}) };
+      const final = job.charge ?? job.cost;
+      return { state: "done", files: filesOf(job), ...(final !== null ? { cost: { currency: "EUR", amount: final } } : {}) };
     },
 
     async cancel(_cred: Credential, remoteJobId: string) {
       const state = store.read();
       const job = Object.values(state.jobs).find((j) => j.remoteJobId === remoteJobId);
-      if (job) { job.cancelled = true; store.write(state); }
+      if (!job) return { confirmed: false };
+      job.cancelAsked = true;
+      if (!job.noCancel) job.cancelled = true;
+      store.write(state);
+      return { confirmed: !job.noCancel };
     },
 
     classifyError(err: unknown) {

@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { AlertTriangle, ArrowLeft, Ban, RotateCcw } from "lucide-react";
 import {
-  GENERATION_STATUSES, GENERATION_STATUS_LABELS, TERMINAL_STATUSES, type GenerationDetail, type GenerationInfo, type GenerationStatus,
+  CANCEL_STATE_LABELS, GENERATION_STATUSES, GENERATION_STATUS_LABELS, TERMINAL_STATUSES,
+  type GenerationCostInfo, type GenerationDetail, type GenerationInfo, type GenerationStatus,
 } from "@drama/shared";
 import { ApiError, api, errorMessage, fileUrl } from "../lib/api";
 import { PageHeader } from "../components/PageHeader";
@@ -47,6 +48,7 @@ export function ProductionPage() {
               <div className="mt-auto flex flex-wrap items-center gap-2 text-sm text-muted">
                 {g.simulated && <SimulatedBadge />}
                 {g.outcomeUnknown && !g.unknownResolution && <UnknownBadge />}
+                {g.cancelState === "watching" && <span className="shrink-0 rounded-md bg-amber-500/20 px-2 py-1 text-xs font-semibold text-amber-200">Annulée · observée</span>}
                 <span>{g.adapterId}/{g.modelId}</span>
                 <span>· {formatMoney(g.estimated.amount, g.estimated.nature, g.estimated.currency)}</span>
                 <span>· {when(g.createdAt)}</span>
@@ -67,7 +69,8 @@ export function GenerationPage() {
   const q = useQuery({
     queryKey: ["generation", id],
     queryFn: () => api.get<{ generation: GenerationDetail }>(`/api/generations/${id}`),
-    refetchInterval: (s) => (s.state.data && isOpen(s.state.data.generation.status) ? 2000 : false),
+    // Rafraîchi aussi pendant l'observation d'une tâche distante après annulation.
+    refetchInterval: (s) => (s.state.data && (isOpen(s.state.data.generation.status) || s.state.data.generation.cancelState === "watching") ? 2000 : false),
   });
   const refresh = (r: { generation: GenerationDetail }) => {
     qc.setQueryData(["generation", id], r);
@@ -96,6 +99,7 @@ export function GenerationPage() {
   if (!g) return <BackLink />;
   const actuals = g.costs.filter((c) => c.type === "actual");
   const unresolved = g.outcomeUnknown && !g.unknownResolution;
+  const cancelled = g.status === "cancelled";
 
   return (
     <>
@@ -119,9 +123,25 @@ export function GenerationPage() {
             <dd data-testid="actual-cost">{actuals.length === 0 ? "—" : actuals.map((c, i) => (
               <span key={i} className="block">{formatMoney(c.amount, c.nature, c.currency)}{SOURCE_LABELS[c.source] ? ` · ${SOURCE_LABELS[c.source]}` : ""}{actuals.length > 1 && c.attemptNo ? ` (tentative ${c.attemptNo})` : ""}</span>
             ))}</dd>
+            {actuals.some((c) => c.refund) && <><dt className="text-muted">Coût net</dt>
+              <dd data-testid="net-cost">{formatMoney(Math.round(actuals.reduce((t, c) => t + (c.net ?? 0), 0) * 1e10) / 1e10, g.estimated.nature, actuals[0]!.currency)}</dd></>}
             {g.budgetOverride && <><dt className="text-muted">Budget</dt><dd className="text-amber-300">dépassement confirmé</dd></>}
           </dl>
-          {unresolved && (
+          {cancelled && g.cancelState && (
+            <p className={`flex gap-2 rounded-xl p-3 text-sm ${g.cancelState === "before_submit" || g.cancelState === "remote_cancelled" ? "bg-ink text-muted" : "bg-amber-500/10 text-amber-200"}`} data-testid="cancel-state">
+              <Ban size={18} className="shrink-0" />{CANCEL_STATE_LABELS[g.cancelState]}</p>
+          )}
+          {unresolved && cancelled && (
+            <div className="space-y-2 rounded-xl border border-amber-400/60 bg-amber-500/10 p-3" data-testid="unknown-outcome">
+              <p className="flex gap-2 font-semibold text-amber-200"><AlertTriangle size={20} className="shrink-0" />Issue inconnue après l'annulation</p>
+              <p className="text-sm">Le studio n'a pas pu savoir si le fournisseur a terminé la tâche (et l'a facturée). Vérifie dans ton compte chez lui, puis indique ce que tu as vu. Une génération annulée n'est jamais relancée d'ici.</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <button className="btn-ghost" disabled={resolve.isPending} onClick={() => resolve.mutate({ decision: "not_executed" })}>Rien n'a tourné</button>
+                <button className="btn-ghost" disabled={resolve.isPending} onClick={() => resolve.mutate({ decision: "executed" })}>Ça a tourné (facturé)</button>
+              </div>
+            </div>
+          )}
+          {unresolved && !cancelled && (
             <div className="space-y-2 rounded-xl border border-amber-400/60 bg-amber-500/10 p-3" data-testid="unknown-outcome">
               <p className="flex gap-2 font-semibold text-amber-200"><AlertTriangle size={20} className="shrink-0" />Résultat inconnu</p>
               <p className="text-sm">La réponse du fournisseur s'est perdue et il ne protège pas contre les doublons : la génération a peut-être eu lieu (et été facturée). Rien n'est relancé tout seul. Vérifie dans ton compte chez le fournisseur, puis choisis :</p>
@@ -144,11 +164,12 @@ export function GenerationPage() {
           <ErrorText error={error} />
           <div className="grid grid-cols-2 gap-2">
             <button className="btn-ghost" disabled={!isOpen(g.status) || g.cancelRequested || cancel.isPending}
-              onClick={() => { if (confirm("Annuler cette génération ?")) cancel.mutate(); }}><Ban size={20} />Annuler</button>
+              onClick={() => { if (confirm("Annuler cette génération ? Si le fournisseur ne permet pas d'annuler, sa tâche peut quand même se terminer et être facturée : le studio continuera de la suivre pour te le dire.")) cancel.mutate(); }}><Ban size={20} />Annuler</button>
             {overBudget
               ? <button className="btn-primary" disabled={retry.isPending} onClick={() => retry.mutate(true)}>Dépasser le budget</button>
               : <button className="btn-primary" disabled={g.status !== "failed" || unresolved || retry.isPending} onClick={() => retry.mutate(false)}><RotateCcw size={20} />Relancer</button>}
           </div>
+          {actuals.length > 0 && <Refunds costs={actuals} onDone={refresh} />}
           <h2 className="pt-2 font-semibold">Prompt envoyé</h2>
           <pre className="whitespace-pre-wrap break-words rounded-xl border border-line bg-ink p-3 font-mono text-sm">{g.prompt}</pre>
         </section>
@@ -199,6 +220,60 @@ export function GenerationPage() {
     </>
   );
 }
+/**
+ * Remboursements (phase 4.5 bis) : coût initial, remboursement (inconnu / confirmé / aucun), coût net.
+ * Un remboursement n'est déduit QUE lorsque tu l'as constaté dans le relevé du fournisseur.
+ */
+function Refunds({ costs, onDone }: { costs: GenerationCostInfo[]; onDone: (r: { generation: GenerationDetail }) => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [amount, setAmount] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const declare = useMutation({
+    mutationFn: ({ costId, body }: { costId: string; body: Record<string, unknown> }) => api.post<{ generation: GenerationDetail }>(`/api/costs/${costId}/refund`, body),
+    onMutate: () => setError(null),
+    onSuccess: (r) => { setOpen(null); setAmount(""); onDone(r); },
+    onError: (e) => setError(errorMessage(e)),
+  });
+  const rows = costs.filter((c) => c.amount !== null && (c.refund || c.source === "reported" || c.source === "confirmed"));
+  if (!rows.length) return null;
+  return (
+    <div className="space-y-2" data-testid="refunds">
+      <h2 className="pt-2 font-semibold">Remboursements</h2>
+      {rows.map((c) => {
+        const st = c.refund?.status;
+        return (
+          <div key={c.id} className="space-y-2 rounded-xl border border-line p-3 text-sm" data-testid="refund-row">
+            <p>Coût initial {formatMoney(c.amount, c.nature, c.currency)}{c.attemptNo ? ` · tentative ${c.attemptNo}` : ""}</p>
+            <p data-testid="refund-status" className={st === "unknown" ? "text-amber-300" : "text-muted"}>
+              {st === "unknown" ? "Remboursement inconnu : possible mais pas confirmé, rien n'est déduit"
+                : st === "confirmed" ? `Remboursement confirmé : ${formatMoney(c.refund!.amount, c.nature, c.currency)}`
+                : st === "refused" ? "Aucun remboursement (constaté)" : "Aucun remboursement attendu"}
+            </p>
+            <p className="font-semibold">Coût net {formatMoney(c.net, c.nature, c.currency)}</p>
+            {(st === undefined || st === "unknown") && (open === c.id ? (
+              <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); declare.mutate({ costId: c.id, body: { decision: "confirmed", amount: Number(amount.replace(",", ".")) } }); }}>
+                <label className="grid gap-1">Montant remboursé, lu dans le relevé ({c.currency})
+                  <input className="input" inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Montant remboursé" />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" className="btn-ghost" onClick={() => setOpen(null)}>Fermer</button>
+                  <button className="btn-primary" disabled={declare.isPending}>Enregistrer</button>
+                </div>
+              </form>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <button className="btn-ghost" onClick={() => { setOpen(c.id); setAmount(""); }}>Remboursement constaté…</button>
+                <button className="btn-ghost" disabled={declare.isPending} onClick={() => { if (confirm("Confirmer qu'aucun remboursement n'apparaît dans le relevé ? Ce choix est définitif.")) declare.mutate({ costId: c.id, body: { decision: "refused" } }); }}>Aucun remboursement</button>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+      <ErrorText error={error} />
+    </div>
+  );
+}
+
 const SOURCE_LABELS: Record<string, string> = { presumed: "présumé (exécutée sans résultat)", confirmed: "confirmé par toi", unknown: "" };
 const RESOLUTION_LABELS = { not_executed: "rien n'a tourné (aucun coût)", executed: "a tourné sans résultat (coût confirmé)", resubmitted: "relancée malgré le risque de doublon" } as const;
 const UnknownBadge = () => <span className="shrink-0 rounded-md bg-amber-500/20 px-2 py-1 text-xs font-semibold text-amber-200">Résultat inconnu</span>;

@@ -68,6 +68,8 @@ export function createCloudflareProvider(deps: HttpDeps): GenerationProvider {
         { name: "apiKey", label: "Jeton d'API (Workers AI)", secret: true, pattern: "^[A-Za-z0-9_-]{30,80}$", help: "Jeton limité à Workers AI (lecture + modification)" },
       ],
       supportsIdempotency: false, supportsCancel: false,
+      // Synchrone : rien n'est débité avant la réponse (un échec ne laisse aucun débit à rembourser).
+      billing: { chargedAtSubmit: false, failedTaskRefund: "not_applicable", refundConfirmation: "none" },
       capabilities: { async: false, referenceImages: false, progress: false, reportsActualCost: false, freeConnectionCheck: true },
       limits: {
         maxPromptChars: MAX_PROMPT, maxOutputsPerRequest: 1, requestsPerMinute: 720, freeAllocation: "10 000 neurones par jour (remis à zéro à 0 h UTC)",
