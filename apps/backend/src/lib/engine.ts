@@ -232,9 +232,11 @@ export class GenerationEngine {
       const r = await this.lockOwned(tx, req.id);
       if (!r || r.status !== "preparing") return;
       await this.actor(tx, "worker", "accepté par le fournisseur");
-      await tx.update(generationAttempts).set({ status: "running", remoteJobId: result.remoteJobId, submittedAt: new Date() })
-        .where(eq(generationAttempts.id, attempt.id));
-      await tx.update(generationRequests).set({ status: "running", nextRunAt: new Date(Date.now() + this.o.pollMs), leaseOwner: null, leaseExpiresAt: null })
+      await tx.update(generationAttempts).set({
+        status: "running", remoteJobId: result.remoteJobId, submittedAt: new Date(),
+        ...(result.cost ? { reportedCost: String(result.cost.amount), reportedCurrency: result.cost.currency } : {}),
+      }).where(eq(generationAttempts.id, attempt.id));
+      await tx.update(generationRequests).set({ status: "running", nextRunAt: new Date(Date.now() + this.pollDelay(adapter)), leaseOwner: null, leaseExpiresAt: null })
         .where(eq(generationRequests.id, r.id));
     });
     await this.o.fault?.("after_submit_recorded", req);
@@ -257,13 +259,20 @@ export class GenerationEngine {
     }
     let r;
     try { r = await withTimeout(adapter.poll(cred, attempt.remoteJobId), this.o.submitTimeoutMs); } catch (e) {
-      if ((e as { engineTimeout?: boolean }).engineTimeout) return this.reschedule(req, this.o.pollMs, null, null);
+      if ((e as { engineTimeout?: boolean }).engineTimeout) return this.reschedule(req, this.pollDelay(adapter), null, null);
       return this.handleFailure(req, attempt, this.safeClassify(adapter, e, cred));
     }
-    if (r.state === "running") return this.reschedule(req, this.o.pollMs, null, null);
+    if (r.state === "running") return this.reschedule(req, this.pollDelay(adapter), null, null);
+    // Phase 4.5 : résultat pas encore récupérable (téléchargement ou lecture d'état en échec temporaire) → on RÉINTERROGE
+    // la même tâche (lecture seule, aucune nouvelle génération) jusqu'au délai de la tentative.
+    if (r.state === "failed" && r.error.code === "result_download_failed") {
+      return this.reschedule(req, this.pollDelay(adapter), "result_download_failed", "Résultat pas encore récupérable : nouvelle interrogation de la même tâche");
+    }
     await this.o.fault?.("after_poll_done", req);
     if (r.state === "failed") return this.handleFailure(req, attempt, r.error);
-    return this.finalize(req, attempt, r.files, r.cost ?? null);
+    // Coût : celui renvoyé à la fin, sinon celui annoncé à la création de la tâche, sinon le prix publié.
+    const announced = attempt.reportedCost !== null && attempt.reportedCurrency ? { amount: Number(attempt.reportedCost), currency: attempt.reportedCurrency } : null;
+    return this.finalize(req, attempt, r.files, r.cost ?? announced);
   }
 
   // ------------------------------------------------------------ fin réussie
@@ -479,6 +488,11 @@ export class GenerationEngine {
     let e: ProviderError;
     try { e = adapter.classifyError(err); } catch { e = providerError("unknown"); }
     return { ...e, message: redactSecret(e.message, cred.apiKey, cred.accountId) };
+  }
+
+  /** Intervalle entre deux interrogations : celui du moteur, jamais en dessous du minimum déclaré par le fournisseur. */
+  private pollDelay(adapter: GenerationProvider) {
+    return Math.max(this.o.pollMs, (adapter.manifest.limits.minPollIntervalSec ?? 0) * 1000);
   }
 
   private async actor(tx: Tx, actor: string, reason: string) {

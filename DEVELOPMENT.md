@@ -64,3 +64,9 @@ Tests : `generations.test.ts` (moteur, arrêts simulés à 7 points), `restart.t
 - Garde réseau : `apps/backend/test/network-guard.mjs` (vitest `setupFiles` ; `node --import …/network-guard.mjs` pour un processus lancé à la main).
 - Travailleur séparé : `pnpm --filter @drama/backend start:worker` (ou `node dist/worker.js`), API avec `GENERATION_WORKER=false`.
 - Tests : `real-providers.test.ts` (51), `restart.test.ts` (5, dont travailleur séparé), `migration.test.ts` (5), `tests/e2e/real_providers.py`.
+
+## Vidéo PixVerse en développement (phase 4.5)
+- `REAL_PROVIDERS=…,pixverse` · origine de test `pixverse=http://127.0.0.1:PORT` · `PROVIDER_VIDEO_MAX_MB` (500 : taille maximale d'une vidéo téléchargée) · `PROVIDER_MIN_POLL_SEC` (facultatif, tests seulement : abaisse l'intervalle d'interrogation déclaré, pris en compte seulement avec une origine de remplacement).
+- Faux PixVerse (`startFakePixverse` dans `apps/backend/test/fake-provider-servers.ts`) — marqueurs dans le prompt : `#err:CODE`, `#http500`, `#hangup`, `#noid`, `#slow:MS`, `#polls:N`, `#moderation`, `#fail8`, `#nourl`, `#badhost`, `#notvideo`, `#hang`, `#pollerr:CODE`. Il rend de vraies vidéos MP4 (ffmpeg) au bon format et à la bonne durée.
+- Navigateur : `npx tsx tests/e2e/fake_servers.mts 4555 4556 4557` (ou `E2E_REAL_FAKES=1 bash tests/e2e/dev-stack.sh`), puis `python3 tests/e2e/video.py http://localhost:4173 <code>`.
+- Tests : `pixverse.test.ts` (33), `tests/e2e/video.py` (téléphone + PC).

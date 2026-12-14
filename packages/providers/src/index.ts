@@ -4,15 +4,17 @@ export { createFakeProvider, resetSimulatedProvider, simulatedProviderStats } fr
 export { simulatedMp4, simulatedPng, simulatedWav } from "./simmedia.js";
 export { createCloudflareProvider } from "./cloudflare.js";
 export { createHuggingFaceProvider } from "./huggingface.js";
+export { createPixverseProvider, classifyPixverse, pixverseOptions, pixverseCreditsPerSecond } from "./pixverse.js";
 export { classifyNetworkError, classifyStatus, type HttpDeps } from "./http.js";
 
 import { createCloudflareProvider } from "./cloudflare.js";
 import { createFakeProvider } from "./fake.js";
 import type { HttpDeps } from "./http.js";
 import { createHuggingFaceProvider } from "./huggingface.js";
+import { createPixverseProvider } from "./pixverse.js";
 import type { GenerationProvider, ProviderManifest } from "./types.js";
 
-export const REAL_PROVIDER_IDS = ["cloudflare", "huggingface"] as const;
+export const REAL_PROVIDER_IDS = ["cloudflare", "huggingface", "pixverse"] as const;
 export type RealProviderId = (typeof REAL_PROVIDER_IDS)[number];
 
 export interface RegistryOptions {
@@ -26,6 +28,10 @@ export interface RegistryOptions {
   fetch?: typeof fetch;
   timeoutMs?: number;
   maxResponseBytes?: number;
+  /** Taille maximale d'une vidéo reçue (PixVerse). */
+  maxVideoBytes?: number;
+  /** TESTS uniquement (avec des origines de remplacement) : intervalle minimal d'interrogation abaissé. */
+  minPollIntervalSec?: number;
 }
 
 /**
@@ -48,7 +54,10 @@ export function createRegistry(opts: RegistryOptions): Map<string, GenerationPro
       timeoutMs: opts.timeoutMs ?? 120_000,
       maxResponseBytes: opts.maxResponseBytes ?? 20 * 1024 * 1024,
     };
-    list.push(id === "cloudflare" ? createCloudflareProvider(deps) : createHuggingFaceProvider(deps));
+    if (id === "cloudflare") list.push(createCloudflareProvider(deps));
+    else if (id === "huggingface") list.push(createHuggingFaceProvider(deps));
+    else list.push(createPixverseProvider({ ...deps, maxResponseBytes: opts.maxVideoBytes ?? 500 * 1024 * 1024,
+      ...(override && opts.minPollIntervalSec !== undefined ? { minPollIntervalSec: opts.minPollIntervalSec } : {}) }));
   }
   for (const p of list) assertManifest(p.manifest);
   return new Map(list.map((p) => [p.manifest.id, p]));

@@ -11,7 +11,7 @@ pkill -f "fake_servers.mts" 2>/dev/null || true
 # échoue à s'attacher au port et l'ancien, branché sur une base recréée, répond à sa place).
 portsfree() { python3 -c "
 import socket,sys
-for p in (3002,4173,4555,4556):
+for p in (3002,4173,4555,4556,4557):
     s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try: s.bind(('127.0.0.1',p))
     except OSError: sys.exit(1)
@@ -24,9 +24,9 @@ DATABASE_URL="$E2E_DATABASE_URL" node /home/claude/drama-studio/packages/databas
 rm -rf /tmp/e2e/storage && mkdir -p /tmp/e2e/storage
 EXTRA=""
 if [ -n "$E2E_REAL_FAKES" ]; then
-  (cd /home/claude/drama-studio && nohup npx tsx tests/e2e/fake_servers.mts 4555 4556 > /tmp/e2e/fakes.log 2>&1 < /dev/null &)
+  (cd /home/claude/drama-studio && nohup npx tsx tests/e2e/fake_servers.mts 4555 4556 4557 > /tmp/e2e/fakes.log 2>&1 < /dev/null &)
   sleep 2
-  EXTRA="REAL_PROVIDERS=cloudflare,huggingface PROVIDER_ENDPOINT_OVERRIDES=cloudflare=http://127.0.0.1:4555,huggingface=http://127.0.0.1:4556 PROVIDER_TIMEOUT_MS=3000 GENERATION_SUBMIT_TIMEOUT_MS=2000"
+  EXTRA="REAL_PROVIDERS=cloudflare,huggingface,pixverse PROVIDER_ENDPOINT_OVERRIDES=cloudflare=http://127.0.0.1:4555,huggingface=http://127.0.0.1:4556,pixverse=http://127.0.0.1:4557 PROVIDER_TIMEOUT_MS=3000 GENERATION_SUBMIT_TIMEOUT_MS=2000 PROVIDER_MIN_POLL_SEC=0 GENERATION_POLL_MS=500"
 fi
 cd /home/claude/drama-studio/apps/backend
 env $EXTRA NODE_ENV=development DATABASE_URL="$E2E_DATABASE_URL" STORAGE_DIR=/tmp/e2e/storage WEB_ORIGIN=http://localhost:4173 \

@@ -31,11 +31,15 @@ const schema = z.object({
    * Vrais fournisseurs activés (liste séparée par des virgules : cloudflare, huggingface). VIDE par défaut :
    * aucun vrai fournisseur n'existe sur le serveur tant que cette variable n'est pas renseignée explicitement.
    */
-  REAL_PROVIDERS: z.string().regex(/^((cloudflare|huggingface)(,(cloudflare|huggingface))*)?$/).default("")
+  REAL_PROVIDERS: z.string().regex(/^((cloudflare|huggingface|pixverse)(,(cloudflare|huggingface|pixverse))*)?$/).default("")
     .transform((s) => (s ? [...new Set(s.split(","))] as RealProviderId[] : [])),
   /** TESTS UNIQUEMENT : « cloudflare=http://127.0.0.1:4555,… » → faux serveur local. Refusé en production et hors boucle locale. */
   PROVIDER_ENDPOINT_OVERRIDES: z.string().default(""),
   PROVIDER_TIMEOUT_MS: z.coerce.number().int().min(100).default(120_000),
+  /** Taille maximale d'une vidéo téléchargée chez un fournisseur (Mo). */
+  PROVIDER_VIDEO_MAX_MB: z.coerce.number().int().min(1).max(2048).default(500),
+  /** TESTS : intervalle minimal d'interrogation des fournisseurs (n'agit qu'avec des origines de remplacement). */
+  PROVIDER_MIN_POLL_SEC: z.coerce.number().min(0).optional(),
   // ---- moteur de génération (phase 4.3)
   GENERATION_WORKER: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
   GENERATION_LEASE_MS: z.coerce.number().int().min(200).default(120_000),
@@ -64,7 +68,7 @@ function parseOverrides(raw: string, isProd: boolean): Partial<Record<RealProvid
   if (isProd) throw new Error("Configuration invalide : PROVIDER_ENDPOINT_OVERRIDES (interdit en production)");
   const out: Partial<Record<RealProviderId, string>> = {};
   for (const part of raw.split(",")) {
-    const m = /^(cloudflare|huggingface)=(http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{2,5})$/.exec(part.trim());
+    const m = /^(cloudflare|huggingface|pixverse)=(http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{2,5})$/.exec(part.trim());
     if (!m) throw new Error("Configuration invalide : PROVIDER_ENDPOINT_OVERRIDES (boucle locale uniquement)");
     out[m[1] as RealProviderId] = m[2]!;
   }

@@ -25,7 +25,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { providerError } from "./errors.js";
 import { simulatedMp4, simulatedPng, simulatedWav } from "./simmedia.js";
 import type {
-  Credential, GenerationInput, GenerationKind, GenerationProvider, HealthStatus, ModelSpec, PollResult, ProviderErrorCode, ResultFile, SubmitResult,
+  Credential, GenerationInput, GenerationKind, GenerationProvider, HealthStatus, ModelSpec, PollResult, ProviderErrorCode, ResultFile, SubmitResult, VideoResolution,
 } from "./types.js";
 
 class SimulatedError extends Error { constructor(public code: ProviderErrorCode) { super(code); } }
@@ -86,7 +86,12 @@ export function createFakeProvider(opts: { id: string; label: string; kinds: Gen
     { id: `${kind}-free`, label: `Simulé ${kind} (gratuit)`, kind, async: kind !== "image",
       inputs: { text: true, imageRefs: kind === "voice" ? 0 : 2, audio: false },
       outputs: { formats: [kind === "image" ? "png" : kind === "video" ? "mp4" : "wav"], aspectRatios: kind === "voice" ? undefined : ["9:16", "16:9", "1:1"] },
-      pricing: { currency: "EUR" as const, ...price[kind], source: "simulé" } },
+      pricing: { currency: "EUR" as const, ...price[kind], source: "simulé" },
+      ...(kind === "video" ? { video: {
+        textToVideo: true, imageToVideo: true, durationsSec: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], defaultDurationSec: 5,
+        resolutions: ["360p", "540p", "720p", "1080p"] as VideoResolution[], defaultResolution: "720p" as VideoResolution,
+        aspectRatios: ["9:16", "16:9", "1:1"], defaultAspectRatio: "9:16",
+      } } : {}) },
     { id: `${kind}-unpriced`, label: `Simulé ${kind} (prix non communiqué)`, kind, async: true,
       inputs: { text: true, imageRefs: 0, audio: false }, outputs: { formats: [kind === "image" ? "png" : kind === "video" ? "mp4" : "wav"] }, pricing: null },
   ]);

@@ -112,6 +112,8 @@ export function GenerationPage() {
           {g.simulated && <p className="text-sm text-muted">Fournisseur simulé : aucun appel externe, aucun crédit consommé.</p>}
           <dl className="grid grid-cols-2 gap-2 text-sm">
             <dt className="text-muted">Tentatives</dt><dd>{g.attemptCount} / {g.maxAttempts}</dd>
+            {g.video && <><dt className="text-muted">Vidéo</dt><dd data-testid="video-summary">{[g.video.aspect_ratio && g.referencesSent === 0 ? g.video.aspect_ratio : null, g.video.duration_sec ? `${g.video.duration_sec} s` : null, g.video.resolution,
+              g.referencesSent > 0 ? "depuis une image de référence" : "depuis le texte"].filter(Boolean).join(" · ")}</dd></>}
             <dt className="text-muted">Coût estimé</dt><dd>{formatMoney(g.estimated.amount, g.estimated.nature, g.estimated.currency)}</dd>
             <dt className="text-muted">Coût constaté</dt>
             <dd data-testid="actual-cost">{actuals.length === 0 ? "—" : actuals.map((c, i) => (

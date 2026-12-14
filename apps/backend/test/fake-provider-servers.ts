@@ -142,3 +142,101 @@ export function startFakeHuggingFace(): Promise<FakeServer> {
     return json(res, 200, { created: 0, data: [{ b64_json: realImage(`${p}#${s.executions.get(p)}`, "jpg").toString("base64") }] });
   });
 }
+
+// =============================================================== PixVerse (vidéo, asynchrone)
+
+export const PV_KEY_OK = "pvok_test_key_abcdefghijklmnop";
+export const PV_KEY_BAD = "pvbad_test_key_abcdefghijklmno";
+
+/** Vraie vidéo MP4 (H.264) de la durée demandée, au FORMAT demandé (dimensions réduites, même rapport). */
+export function realVideo(seed: string, aspect: string, durationSec: number): Buffer {
+  const [w, h] = aspect.split(":").map(Number) as [number, number];
+  const k = Math.max(1, Math.round(96 / Math.max(w, h)));
+  const W = Math.round((w * k) / 2) * 2; const H = Math.round((h * k) / 2) * 2;
+  const hex = createHash("sha256").update(seed).digest("hex").slice(0, 6);
+  return execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=c=0x${hex}:s=${W}x${H}:r=4:d=${durationSec}`,
+    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"]);
+}
+
+export interface PixverseTask {
+  id: number; kind: "text" | "image"; prompt: string; duration: number; quality: string; aspect: string;
+  imgId: number | null; polls: number; pollsNeeded: number; outcome: "ok" | "moderation" | "fail8" | "nourl" | "badhost" | "notvideo" | "hang";
+}
+export interface FakePixverse extends FakeServer {
+  tasks: Map<number, PixverseTask>;
+  uploads: Array<{ imgId: number; bytes: Buffer; mime: string }>;
+  traceIds: string[];
+}
+
+const PV_CREDITS: Record<string, number> = { "360p": 5, "540p": 7, "720p": 9, "1080p": 18 };
+
+export async function startFakePixverse(): Promise<FakePixverse> {
+  const tasks = new Map<number, PixverseTask>();
+  const uploads: FakePixverse["uploads"] = [];
+  const traceIds: string[] = [];
+  let nextVideo = 380000000; let nextImg = 9100;
+  const pv = (res: http.ServerResponse, errCode: number, resp: unknown, status = 200) => json(res, status, { ErrCode: errCode, ErrMsg: errCode ? "erreur simulée" : "Success", Resp: resp });
+  const s = await start(async (req, res, raw, srv) => {
+    const url = (req.url ?? "").split("?")[0]!;
+    // Téléchargement du résultat (hôte « media.pixverse.ai » remplacé par ce serveur dans les tests)
+    const media = /^\/video\/(\d+)\.mp4$/.exec(url);
+    if (req.method === "GET" && media) {
+      const t = tasks.get(Number(media[1]));
+      if (!t) return json(res, 404, {});
+      if (t.outcome === "notvideo") { res.writeHead(200, { "content-type": "video/mp4" }); res.end("pas une vidéo"); return; }
+      res.writeHead(200, { "content-type": "video/mp4" });
+      res.end(realVideo(`${t.id}`, t.kind === "image" ? "1:1" : t.aspect, t.duration));
+      return;
+    }
+    const trace = req.headers["ai-trace-id"];
+    if (typeof trace !== "string" || !/^[0-9a-f-]{36}$/.test(trace)) return pv(res, 400017, null);
+    traceIds.push(trace);
+    if (req.headers["api-key"] !== PV_KEY_OK) return pv(res, 10005, null);
+    if (req.method === "GET" && url === "/openapi/v2/account/balance") return pv(res, 0, { account_id: 1, credit_monthly: 0, credit_package: 1000 });
+    if (req.method === "POST" && url === "/openapi/v2/image/upload") {
+      const ct = String(req.headers["content-type"] ?? "");
+      if (!ct.startsWith("multipart/form-data")) return pv(res, 400017, null);
+      const isImg = raw.includes(Buffer.from([0x89, 0x50, 0x4e, 0x47])) || raw.includes(Buffer.from([0xff, 0xd8, 0xff]));
+      if (!isImg) return pv(res, 500032, null);
+      const imgId = ++nextImg;
+      uploads.push({ imgId, bytes: raw, mime: ct });
+      return pv(res, 0, { img_id: imgId, img_url: `https://media.pixverse.ai/img/${imgId}.png` });
+    }
+    const gen = /^\/openapi\/v2\/video\/(text|img)\/generate$/.exec(url);
+    if (req.method === "POST" && gen) {
+      const b = srv.requests.at(-1)!.body as { model?: string; prompt?: string; duration?: number; quality?: string; aspect_ratio?: string; img_id?: number };
+      const p = b?.prompt ?? "";
+      const err = /#err:(\d+)/.exec(p);
+      if (err) return pv(res, Number(err[1]), null);
+      if (/#http500/.test(p)) { srv.executions.set(p, (srv.executions.get(p) ?? 0) + 1); return json(res, 500, { ErrCode: 500100 }); }
+      if (b?.model !== "v6" || !Number.isInteger(b.duration) || b.duration! < 1 || b.duration! > 15 || !PV_CREDITS[b.quality ?? ""]) return pv(res, 400017, null);
+      if (gen[1] === "img") { if (!uploads.some((u) => u.imgId === b.img_id)) return pv(res, 400032, null); if (b.aspect_ratio !== undefined) return pv(res, 400017, null); }
+      else if (!b.aspect_ratio) return pv(res, 400017, null);
+      srv.executions.set(p, (srv.executions.get(p) ?? 0) + 1);
+      const slow = /#slow:(\d+)/.exec(p);
+      if (slow) await sleep(Number(slow[1]));
+      const id = ++nextVideo;
+      const outcome = (["moderation", "fail8", "nourl", "badhost", "notvideo", "hang"] as const).find((o) => p.includes(`#${o}`)) ?? "ok";
+      tasks.set(id, { id, kind: gen[1] === "img" ? "image" : "text", prompt: p, duration: b.duration!, quality: b.quality!, aspect: b.aspect_ratio ?? "", imgId: b.img_id ?? null,
+        polls: 0, pollsNeeded: Number(/#polls:(\d+)/.exec(p)?.[1] ?? 2), outcome });
+      if (/#hangup/.test(p)) { req.socket.destroy(); return; }
+      if (/#noid/.test(p)) return pv(res, 0, { credits: 1 });
+      return pv(res, 0, { video_id: id, credits: PV_CREDITS[b.quality!]! * b.duration! });
+    }
+    const result = /^\/openapi\/v2\/video\/result\/(\d+)$/.exec(url);
+    if (req.method === "GET" && result) {
+      const t = tasks.get(Number(result[1]));
+      if (!t) return pv(res, 500085, null);
+      if (/#pollerr:(\d+)/.test(t.prompt)) return pv(res, Number(/#pollerr:(\d+)/.exec(t.prompt)![1]), null);
+      t.polls += 1;
+      if (t.outcome === "hang" || t.polls < t.pollsNeeded) return pv(res, 0, { id: t.id, status: 5, url: "", outputWidth: 0, outputHeight: 0 });
+      if (t.outcome === "moderation") return pv(res, 0, { id: t.id, status: 7 });
+      if (t.outcome === "fail8") return pv(res, 0, { id: t.id, status: 8 });
+      if (t.outcome === "nourl") return pv(res, 0, { id: t.id, status: 1, url: "" });
+      const host = t.outcome === "badhost" ? "https://evil.example.com" : "https://media.pixverse.ai";
+      return pv(res, 0, { id: t.id, status: 1, url: `${host}/video/${t.id}.mp4` });
+    }
+    return json(res, 404, { ErrCode: 404 });
+  });
+  return Object.assign(s, { tasks, uploads, traceIds });
+}

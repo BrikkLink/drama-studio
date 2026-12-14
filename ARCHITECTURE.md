@@ -118,7 +118,8 @@ Aucun vrai fournisseur n'existe sur un serveur tant que `REAL_PROVIDERS` (vide p
 | Adaptateur | Modèle | Idempotence | Prix | Hôtes contactés |
 |---|---|---|---|---|
 | `cloudflare` | FLUX.1 schnell (`@cf/black-forest-labs/flux-1-schnell`), JPEG en base64 | non | publié, en USD : 4,80 neurones/tuile + 9,60/étape × 0,011 $/1 000 → 0,0006336 $ (4 étapes, 1024² supposé) | `api.cloudflare.com` |
-| `huggingface` | FLUX.1 schnell via `hf-inference`, image brute | non | **non publié** → « non communiqué » | `router.huggingface.co`, `huggingface.co` |
+| `huggingface` | FLUX.1 schnell via le routeur, fournisseur Nscale (`/nscale/v1/images/generations`, b64_json) | non | **non publié** → « non communiqué » | `router.huggingface.co`, `huggingface.co` |
+| `pixverse` | PixVerse V6 (texte → vidéo, image → vidéo), MP4 | non | publié en crédits : 5 / 7 / 9 / 18 crédits par seconde (360p / 540p / 720p / 1080p, son coupé), 225 crédits = 1 $ | `app-api.pixverse.ai`, médias sous `*.pixverse.ai` (hypothèse) |
 
 Chaque adaptateur **déclare explicitement** (et un contrôle au démarrage refuse un manifeste incomplet) : capacités (asynchrone, images de référence, progression, coût réel renvoyé, vérification gratuite), limites (prompt, sorties, débit publié, offre gratuite, délai, taille de fichier), hôtes contactés, conditions d'usage, points à reconfirmer, documentation et date de vérification. Les identifiants à plusieurs champs (Account ID + jeton Cloudflare) sont vérifiés contre le manifeste et **chiffrés ensemble**.
 
@@ -136,3 +137,20 @@ La base impose que la nature d'un coût soit celle de sa demande (clé étrangè
 
 ### Garde réseau des tests
 `test/network-guard.mjs` verrouille, au niveau des sockets, toute sortie hors boucle locale : `net.Socket#connect`, `dns.*`, `dgram`, et le proxy local de l'environnement (variables `*_PROXY` effacées, ports bloqués). Chargée par vitest et par chaque processus lancé par les tests ou la pile navigateur. Un test vérifie qu'un vrai adaptateur sans faux serveur est bloqué sur place, et qu'aucune autre tentative de sortie n'a eu lieu.
+
+## Vidéo (phase 4.5)
+
+### Options vidéo normalisées
+L'application ne parle jamais le vocabulaire d'un fournisseur vidéo. Une demande vidéo porte des options **neutres** : `duration_sec`, `resolution` (360p…1080p), `aspect_ratio` (9:16, 16:9, 1:1…) et `video_mode` (`text` = depuis le prompt seul, `image` = depuis l'image de référence validée prioritaire). Chaque modèle vidéo déclare ce qu'il accepte (`ModelSpec.video` : durées, résolutions, formats, modes, valeurs par défaut, et si le format est imposé par l'image) ; l'API refuse une option hors de cette déclaration **avant** toute tâche (400 `video_duration`, `video_resolution`, `video_aspect`, `video_mode`, `no_start_image`). C'est l'adaptateur qui traduit (`pixverseOptions`) : changer de fournisseur vidéo = écrire un autre adaptateur avec sa déclaration, sans toucher au moteur, à l'API ni à l'interface. Le fournisseur simulé déclare lui aussi des options vidéo, ce qui prouve que le circuit n'est pas propre à PixVerse.
+
+### PixVerse
+- Texte → vidéo : `POST /openapi/v2/video/text/generate`. Image → vidéo : envoi de l'image (`/openapi/v2/image/upload`, multipart) puis `/openapi/v2/video/img/generate` ; le format suit alors l'image (pas d'`aspect_ratio` chez PixVerse).
+- L'image envoyée est **l'octet près** la version validée stockée (instantané pris à la création de la demande) ; elle n'est jamais modifiée ni remplacée.
+- Suivi : `GET /openapi/v2/video/result/{id}` (5 en cours, 1 terminé, 7 modération, 8 échec). Le moteur respecte un intervalle minimal déclaré par l'adaptateur (`limits.minPollIntervalSec`) ; une tâche longue reste en « En cours » avec ses interrogations, sans bloquer le travailleur.
+- `Ai-trace-id` n'est **pas** une clé d'idempotence (confirmé par la documentation) → `supportsIdempotency: false` : toute réponse perdue à l'envoi donne « résultat inconnu ».
+- Pas d'annulation côté PixVerse (`supportsCancel: false`) : annuler chez nous arrête le suivi, le fournisseur peut finir et facturer.
+- Téléchargement accepté seulement en HTTPS sur un hôte `*.pixverse.ai` (sinon refus, issue « exécutée », coût présumé). Une coupure pendant le téléchargement → nouvelle interrogation de la **même** tâche, jamais une nouvelle génération.
+- Coût : le coût annoncé par PixVerse à la création (`credits`) est enregistré sur la tentative (`reported_cost`) et devient le coût constaté à la fin ; à défaut, l'estimation publiée.
+
+### Ce que la vidéo ne fait pas en 4.5
+Pas de montage, pas de son, pas d'enchaînement de plans : chaque vidéo est un asset brouillon dans l'Asset Vault, comme une image.

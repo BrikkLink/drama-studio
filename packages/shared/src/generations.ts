@@ -22,7 +22,25 @@ export const BUDGET_PERIOD_LABELS: Record<BudgetPeriod, string> = { month: "Par 
 /** Clé d'idempotence fournie par l'écran à chaque clic : un double envoi ne crée jamais deux générations. */
 export const idempotencyKeySchema = z.string().regex(/^[A-Za-z0-9_-]{8,128}$/, "Clé d'idempotence invalide");
 
+/**
+ * Phase 4.5 — options vidéo NORMALISÉES (identiques pour tous les fournisseurs vidéo). Vérifiées côté serveur contre
+ * ce que déclare le modèle choisi (durées, résolutions, formats, modes).
+ */
+export const VIDEO_RESOLUTIONS = ["360p", "540p", "720p", "1080p"] as const;
+export const videoOptionsSchema = z.object({
+  duration_sec: z.number().int().min(1).max(60).optional(),
+  resolution: z.enum(VIDEO_RESOLUTIONS).optional(),
+  aspect_ratio: z.string().regex(/^\d{1,2}:\d{1,2}$/).optional(),
+  video_mode: z.enum(["text", "image"]).optional(),
+}).strict();
+export type VideoOptions = z.infer<typeof videoOptionsSchema>;
+export const ASPECT_LABELS: Record<string, string> = {
+  "9:16": "9:16 · vertical", "16:9": "16:9 · horizontal", "1:1": "1:1 · carré", "4:3": "4:3 · horizontal", "3:4": "3:4 · vertical",
+  "2:3": "2:3 · vertical", "3:2": "3:2 · horizontal", "21:9": "21:9 · cinéma",
+};
+
 export const generationCreateSchema = promptContextSchema.extend({
+  video: videoOptionsSchema.optional(),
   templateId: z.string().uuid(),
   model: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}\/[a-z0-9][a-z0-9._-]{0,80}$/),
   episodeId: z.string().uuid().optional(),
@@ -83,6 +101,8 @@ export interface GenerationInfo {
   cancelRequested: boolean; lastErrorCode: string | null; lastErrorMessage: string | null; budgetOverride: boolean;
   /** Issue inconnue chez un fournisseur sans idempotence : jamais renvoyée automatiquement. */
   outcomeUnknown: boolean; unknownResolution: UnknownResolution | null; unknownResolvedAt: string | null;
+  /** Options vidéo demandées (vidéo uniquement) et nombre d'images de référence envoyées. */
+  video: VideoOptions | null; referencesSent: number;
   estimated: { amount: number | null; currency: string; nature: CostNature };
   createdAt: string; startedAt: string | null; finishedAt: string | null;
 }

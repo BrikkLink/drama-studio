@@ -116,7 +116,7 @@ describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
   });
 });
 
-describe("migration 0007 sur une base en 0006 REMPLIE de générations et de coûts", () => {
+describe("migrations 0007 et 0008 sur une base en 0006 REMPLIE de générations et de coûts", () => {
   it("données de génération et coûts existants intacts ; montants conservés à l'identique ; nouvelles règles actives", async () => {
     await pool.query("drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;");
     const dir = await mkdtemp(path.join(tmpdir(), "drama-mig7-"));
@@ -149,14 +149,20 @@ describe("migration 0007 sur une base en 0006 REMPLIE de générations et de co�
     const names = ["generation_requests", "generation_attempts", "generation_events", "cost_records", "budgets"];
     const before = await fingerprints(names);
     const amounts = (await pool.query("select amount::float as a from cost_records order by type")).rows;
+    const attemptsBefore = (await pool.query("select md5(string_agg(x::text, '|')) as m from (select id, request_id, attempt_no, status, submit_key, remote_job_id, submit_tries, worker_id, started_at, submitted_at, finished_at, error_code, error_message, retryable from generation_attempts order by id) x")).rows[0].m;
 
     await runMigrations(DB_URL); // → dernière (0007)
     const after = await fingerprints(names);
     // Tables sans nouvelles colonnes : identiques octet pour octet.
-    for (const n of ["generation_attempts", "generation_events", "budgets"]) expect(after[n], n).toEqual(before[n]);
+    for (const n of ["generation_events", "budgets"]) expect(after[n], n).toEqual(before[n]);
+    // generation_attempts : 0008 ajoute 2 colonnes (NULL) → mêmes lignes, colonnes d'origine identiques, nouvelles colonnes vides.
+    expect(after.generation_attempts!.rows).toBe(before.generation_attempts!.rows);
+    expect((await pool.query(`select count(*)::int as n from generation_attempts where reported_cost is not null or reported_currency is not null`)).rows[0].n).toBe(0);
+
     // cost_records : mêmes lignes, mêmes montants (seule la précision du type s'élargit).
     expect(after.cost_records!.rows).toBe(before.cost_records!.rows);
     expect((await pool.query("select amount::float as a from cost_records order by type")).rows).toEqual(amounts);
+    expect((await pool.query("select md5(string_agg(x::text, '|')) as m from (select id, request_id, attempt_no, status, submit_key, remote_job_id, submit_tries, worker_id, started_at, submitted_at, finished_at, error_code, error_message, retryable from generation_attempts order by id) x")).rows[0].m).toBe(attemptsBefore);
     // generation_requests : mêmes lignes, nouvelles colonnes à leurs valeurs sûres.
     expect((await pool.query("select status, outcome_unknown, unknown_resolution from generation_requests")).rows)
       .toEqual([{ status: "succeeded", outcome_unknown: false, unknown_resolution: null }]);

@@ -146,13 +146,13 @@ describe("activation des vrais fournisseurs", () => {
 // =============================================================== manifestes : capacités et limites explicites
 
 describe("capacités et limites déclarées explicitement", () => {
-  const all = (): GenerationProvider[] => [...createRegistry({ simulated: true, real: ["cloudflare", "huggingface"] }).values()];
+  const all = (): GenerationProvider[] => [...createRegistry({ simulated: true, real: ["cloudflare", "huggingface", "pixverse"] }).values()];
   it("chaque adaptateur déclare capacités, limites, hôtes contactés, conditions et notes (contrôle automatique)", () => {
     for (const p of all()) {
       expect(() => assertManifest(p.manifest)).not.toThrow();
       const m = p.manifest;
       expect(Object.keys(m.capabilities).sort()).toEqual(["async", "freeConnectionCheck", "progress", "referenceImages", "reportsActualCost"]);
-      expect(Object.keys(m.limits).sort()).toEqual(["freeAllocation", "maxOutputsPerRequest", "maxPromptChars", "maxResultBytes", "requestTimeoutSec", "requestsPerMinute"]);
+      expect(Object.keys(m.limits).sort()).toEqual(["freeAllocation", "maxOutputsPerRequest", "maxPromptChars", "maxResultBytes", "minPollIntervalSec", "requestTimeoutSec", "requestsPerMinute"]);
     }
   });
   it("valeurs vérifiées dans la documentation : Cloudflare et Hugging Face", () => {

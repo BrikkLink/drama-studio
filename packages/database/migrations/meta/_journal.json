@@ -57,6 +57,13 @@
       "when": 1797220946202,
       "tag": "0007_generation_unknown_outcome",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797226146290,
+      "tag": "0008_video_reported_cost",
+      "breakpoints": true
     }
   ]
 }

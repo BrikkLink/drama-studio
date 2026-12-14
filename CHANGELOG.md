@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0 — 14/12/2026 — Phase 4.5 : vidéo PixVerse (testée contre faux serveur uniquement)
+- Adaptateur `pixverse` (V6) écrit d'après la documentation officielle, **désactivé par défaut** : texte → vidéo et image → vidéo, 1 à 15 s, 360p à 1080p, 8 formats (9:16 par défaut) ; aucune clé réelle, aucun appel réel, aucun crédit.
+- **Options vidéo normalisées** (durée, résolution, format, départ texte/image) déclarées par chaque modèle et vérifiées par l'API avant toute tâche ; traduction propre à chaque adaptateur → fournisseur vidéo remplaçable.
+- Image → vidéo depuis la **référence validée prioritaire** du personnage, envoyée à l'identique ; la référence et la fiche ne sont jamais modifiées.
+- Tâches longues : intervalle minimal d'interrogation déclaré par l'adaptateur ; coupure au téléchargement → nouvelle interrogation de la même tâche (jamais une nouvelle génération) ; hôte de téléchargement restreint.
+- Coût annoncé à la création stocké sur la tentative (migration **0008**, ajouts uniquement) et retenu comme coût constaté.
+- Codes d'erreur PixVerse classés (authentification, crédits, modération, paramètres, image, occupation, inconnu) avec l'état d'exécution ; « résultat inconnu » si la réponse à l'envoi est perdue (pas d'idempotence chez PixVerse).
+- Interface : bloc « Vidéo » dans « Lancer la génération… » (départ, format, durée, résolution ; format grisé en mode image ; nouvelle estimation à chaque changement) ; résumé vidéo dans la Production Room. Libellés des formats raccourcis pour tenir sur l'écran du S26.
+- Tests : `pixverse.test.ts` (33), `tests/e2e/video.py` (téléphone + PC) ; suite backend 301/301 ; 10 parcours navigateur OK.
+
 ## 0.8.1 — 14/12/2026 — Clôture 4.4 (« 4.4 bis »)
 - **Échec intermittent du parcours Prompt Factory** : non reproduit en 19 passages ; deux défauts réels trouvés et corrigés :
   (1) l'aperçu restait affiché après une modification de la saisie et une réponse tardive pouvait remplacer la plus récente

@@ -25,7 +25,8 @@ export async function createRuntime(config: AppConfig): Promise<Runtime> {
   const registry = createRegistry({
     simulated: config.simulatedProviders, simulatedStateDir: config.SIMULATED_PROVIDER_STATE_DIR,
     real: config.realProviders, endpointOverrides: config.providerEndpointOverrides, timeoutMs: config.PROVIDER_TIMEOUT_MS,
-    maxResponseBytes: maxBytesOf(config).image,
+    maxResponseBytes: maxBytesOf(config).image, maxVideoBytes: config.PROVIDER_VIDEO_MAX_MB * 1024 * 1024,
+    ...(config.PROVIDER_MIN_POLL_SEC !== undefined ? { minPollIntervalSec: config.PROVIDER_MIN_POLL_SEC } : {}),
   });
   return { storage, importer: new AssetImporter(storage, maxBytesOf(config)), providers: { registry, keyring } };
 }

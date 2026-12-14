@@ -142,3 +142,12 @@ Toutes les réponses : `Cache-Control: no-store`. Seuls les fournisseurs simulé
 | POST | `/api/budgets` | accepte `currency` (EUR par défaut, ou USD) |
 | GET | `/api/costs/summary` | une ligne par nature **et** devise, avec `presumed` et `unresolvedUnknown` |
 Nouveaux champs de génération : `outcomeUnknown`, `unknownResolution`, `unknownResolvedAt` ; sources de coût `presumed`, `confirmed`.
+
+## Phase 4.5 (vidéo)
+| Méthode | Route | Changement |
+|---|---|---|
+| POST | `/api/generations` et `/api/generations/estimate` | acceptent `video: { duration_sec?, resolution?, aspect_ratio?, video_mode? }` (vidéo uniquement, champs inconnus refusés) ; erreurs 400 `video_options_not_applicable`, `video_duration`, `video_resolution`, `video_aspect`, `video_mode`, `no_start_image` |
+| POST | `/api/generations/estimate` | renvoie aussi `params` (options effectivement retenues, valeurs par défaut comprises) et `startImage` (`{assetId, assetVersion, label}`, en mode image) |
+| GET | `/api/generations/:id` et liste | `video` (options retenues) et `referencesSent` (0 en mode texte) |
+| GET | `/api/providers/models` | `capabilities.video` : durées, résolutions, formats, modes, valeurs par défaut |
+| GET | `/api/providers` | `limits.minPollIntervalSec` ; PixVerse listé seulement si `REAL_PROVIDERS` le contient |

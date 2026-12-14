@@ -128,7 +128,7 @@ with sync_playwright() as p:
     dp.on("pageerror", lambda e: errors.append(str(e)))
     dp.goto(BASE + "/settings/providers")
     cards = dp.locator("section[aria-label]")
-    expect(cards).to_have_count(4)
+    expect(cards).to_have_count(5)  # + PixVerse (4.5)
     shot(dp, "real-6-pc-fournisseurs")
     dp.goto(BASE + "/production")
     expect(dp.get_by_test_id("generation-list").locator("li")).to_have_count(3)

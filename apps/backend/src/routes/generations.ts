@@ -26,6 +26,11 @@ import { resolveUsableCredential } from "../lib/providers.js";
 const idParam = z.object({ id: z.string().uuid() });
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type RequestRow = typeof generationRequests.$inferSelect;
+const pickVideo = (p: Record<string, unknown>) => {
+  const o: Record<string, unknown> = {};
+  for (const k of ["duration_sec", "resolution", "aspect_ratio", "video_mode"]) if (p?.[k] !== undefined) o[k] = p[k];
+  return o as GenerationInfo["video"];
+};
 const num = (v: string | null | undefined) => (v === null || v === undefined ? null : Number(v));
 
 /** JSON canonique (clés triées) : deux demandes identiques ont la même empreinte. */
@@ -71,12 +76,33 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     if (projectId) await ownedProject(db, userId, projectId);
 
     const nature: CostNature = adapter.manifest.simulated ? "simulated" : "real";
-    const estimate = adapter.estimate({ modelId, prompt: preview.text, params: version.params as Record<string, unknown> });
-    const refs = preview.model ? preview.references.slice(0, preview.model.referencesSent) : [];
+    const spec = adapter.manifest.models.find((m) => m.id === modelId);
+    // Options vidéo normalisées : vérifiées contre ce que déclare le modèle (refus clair, valeurs permises listées).
+    let params = version.params as Record<string, unknown>;
+    if (input.video) {
+      if (spec?.kind !== "video") throw badRequest("video_options_not_applicable", "Ce modèle ne produit pas de vidéo");
+      const v = spec.video;
+      const o = input.video;
+      if (v) {
+        if (o.duration_sec !== undefined && !v.durationsSec.includes(o.duration_sec)) throw badRequest("video_duration", `Durée non proposée par ce modèle (${v.durationsSec[0]} à ${v.durationsSec.at(-1)} s)`);
+        if (o.resolution !== undefined && !v.resolutions.includes(o.resolution)) throw badRequest("video_resolution", `Résolution non proposée (${v.resolutions.join(", ")})`);
+        if (o.aspect_ratio !== undefined && !v.aspectRatios.includes(o.aspect_ratio)) throw badRequest("video_aspect", `Format non proposé (${v.aspectRatios.join(", ")})`);
+        if (o.video_mode === "image" && !v.imageToVideo) throw badRequest("video_mode", "Ce modèle ne part pas d'une image");
+        if (o.video_mode === "text" && !v.textToVideo) throw badRequest("video_mode", "Ce modèle exige une image de départ");
+      }
+      params = { ...params, ...o };
+    }
+    const estimate = adapter.estimate({ modelId, prompt: preview.text, params });
+    // Mode « texte » : aucune image de référence n'est envoyée. Mode « image » : il en faut une (validée).
+    const allRefs = preview.model ? preview.references.slice(0, preview.model.referencesSent) : [];
+    const refs = input.video?.video_mode === "text" ? [] : allRefs;
+    if (input.video?.video_mode === "image" && refs.length === 0) {
+      throw badRequest("no_start_image", "Aucune image de référence validée à utiliser comme image de départ (personnage, décor ou scène)");
+    }
     const refVersionIds = refs.length ? (await db.select({ id: assetVersions.id, assetId: assetVersions.assetId, version: assetVersions.version })
       .from(assetVersions).where(inArray(assetVersions.assetId, refs.map((r) => r.assetId))))
       .filter((v) => refs.some((r) => r.assetId === v.assetId && r.assetVersion === v.version)).map((v) => v.id) : [];
-    return { template, version, preview, adapter, adapterId, modelId, nature, estimate, projectId, episodeId, refVersionIds };
+    return { template, version, preview, adapter, adapterId, modelId, nature, estimate, projectId, episodeId, refVersionIds, params, refs };
   }
 
   // ------------------------------------------------------------ présentation
@@ -96,6 +122,8 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
         projectId: r.projectId, episodeId: r.episodeId, sceneId: r.sceneId, prompt: r.renderedPrompt,
         attemptCount: r.attemptCount, maxAttempts: r.maxAttempts, nextRunAt: r.nextRunAt.toISOString(), deadlineAt: r.deadlineAt.toISOString(),
         cancelRequested: Boolean(r.cancelRequestedAt), lastErrorCode: r.lastErrorCode, lastErrorMessage: r.lastErrorMessage, budgetOverride: r.budgetOverride,
+        video: r.kind === "video" ? pickVideo(r.params as Record<string, unknown>) : null,
+        referencesSent: Array.isArray(r.referenceAssetVersionIds) ? (r.params as { video_mode?: string }).video_mode === "text" ? 0 : r.referenceAssetVersionIds.length : 0,
         outcomeUnknown: r.outcomeUnknown, unknownResolution: (r.unknownResolution as GenerationInfo["unknownResolution"]) ?? null, unknownResolvedAt: r.unknownResolvedAt?.toISOString() ?? null,
         estimated: { amount: num(e?.amount), currency: e?.currency ?? "EUR", nature: r.costNature },
         createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
@@ -146,7 +174,9 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
       prompt: p.preview.text, nature: p.nature, simulated: p.nature === "simulated",
       estimate: p.estimate ? { amount: p.estimate.amount, currency: p.estimate.currency, unit: p.estimate.unit, quantity: p.estimate.quantity } : null,
       budgets: checks, blocked: checks.some((c) => c.exceeded), message: checks.some((c) => c.exceeded) ? budgetMessage(checks) : null,
-      references: p.refVersionIds.length, warnings: p.preview.warnings,
+      references: p.refVersionIds.length, warnings: p.preview.warnings, params: p.params,
+      startImage: p.refs[0] && (p.params as { video_mode?: string }).video_mode !== "text" && p.adapter.manifest.models.find((m) => m.id === p.modelId)?.kind === "video"
+        ? { assetId: p.refs[0].assetId, assetVersion: p.refs[0].assetVersion, label: p.refs[0].label ?? p.refs[0].kind } : null,
     };
   });
 
@@ -181,7 +211,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
       const [r] = await tx.insert(generationRequests).values({
         ownerId: user.id, projectId: p.projectId, episodeId: p.episodeId, sceneId: rest.sceneId ?? null,
         templateId: p.template.id, templateVersionId: p.version.id, adapterId: p.adapterId, modelId: p.modelId, kind: p.adapter.manifest.models.find((m) => m.id === p.modelId)!.kind,
-        renderedPrompt: p.preview.text, params: p.version.params, context: { ...p.preview.context, outfitId: rest.outfitId ?? null, expressionId: rest.expressionId ?? null, variantId: rest.variantId ?? null, angleId: rest.angleId ?? null, inputs: rest.inputs },
+        renderedPrompt: p.preview.text, params: p.params, context: { ...p.preview.context, outfitId: rest.outfitId ?? null, expressionId: rest.expressionId ?? null, variantId: rest.variantId ?? null, angleId: rest.angleId ?? null, inputs: rest.inputs },
         referenceAssetVersionIds: p.refVersionIds, costNature: p.nature, idempotencyKey, requestHash,
         maxAttempts: config.GENERATION_MAX_ATTEMPTS, deadlineAt: new Date(Date.now() + config.GENERATION_DEADLINE_MS),
         budgetOverride: exceeded.length > 0,

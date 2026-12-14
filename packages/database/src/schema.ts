@@ -759,7 +759,11 @@ export const generationAttempts = pgTable("generation_attempts", {
   errorCode: text("error_code"),
   errorMessage: text("error_message"),
   retryable: boolean("retryable"),
+  /** Phase 4.5 — coût annoncé par le fournisseur à la CRÉATION de la tâche (ex. Resp.credits PixVerse converti). */
+  reportedCost: costMoney("reported_cost"),
+  reportedCurrency: char("reported_currency", { length: 3 }),
 }, (t): PgTableExtraConfigValue[] => [
+  check("generation_attempts_reported_pair", sql`(${t.reportedCost} is null) = (${t.reportedCurrency} is null) and (${t.reportedCost} is null or ${t.reportedCost} >= 0)`),
   uniqueIndex("generation_attempts_no_uq").on(t.requestId, t.attemptNo),
   uniqueIndex("generation_attempts_id_request_uq").on(t.id, t.requestId),
   uniqueIndex("generation_attempts_submit_key_uq").on(t.submitKey),

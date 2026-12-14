@@ -183,7 +183,7 @@ export async function syncCatalog(db: Database, registry: Map<string, Generation
       for (const model of m.models) {
         const values = {
           adapterId: m.id, modelId: model.id, kind: model.kind, label: model.label,
-          capabilities: { inputs: model.inputs, outputs: model.outputs, async: model.async },
+          capabilities: { inputs: model.inputs, outputs: model.outputs, async: model.async, ...(model.video ? { video: model.video } : {}) },
           pricing: model.pricing ? { ...model.pricing } : null, available: true, isSimulated: m.simulated,
           docsUrl: m.docsUrl, verifiedAt: m.verifiedAt ? new Date(m.verifiedAt) : null, syncedAt: new Date(),
         };

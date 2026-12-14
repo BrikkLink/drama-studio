@@ -171,7 +171,7 @@ export interface ResultFile { mime: string; bytes: Uint8Array }
 
 export type SubmitResult =
   | { state: "done"; files: ResultFile[]; cost?: ActualCost }
-  | { state: "queued"; remoteJobId: string }
+  | { state: "queued"; remoteJobId: string; /** Coût annoncé à la création (ex. Resp.credits PixVerse). */ cost?: ActualCost }
   | { state: "failed"; error: ProviderError };
 
 export type PollResult =

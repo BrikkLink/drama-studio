@@ -119,6 +119,11 @@ Vérifiée : base vide → 0006, et copie de la production simulée 0001 → 000
 - `budgets.currency` ∈ {EUR, USD}.
 Vérifiée : base vide → 0007 ; base en 0006 remplie (générations, coûts, budget) → 0007, données identiques ; copie de la production simulée 0001 → 0007 (données identiques, production intacte, copie supprimée).
 
+## Phase 4.5 (migration 0008)
+- `generation_attempts` : `reported_cost` (`numeric(20,10)`) et `reported_currency` (EUR | USD), coût annoncé par le fournisseur à la création d'une tâche asynchrone ; contrainte `generation_attempts_reported_pair` (les deux ou aucun). Ajouts uniquement, colonnes vides pour l'existant.
+- Les options vidéo vont dans `generation_requests.params` (JSONB existant) : aucune autre table modifiée.
+Vérifiée : base vide → 0008 ; base en 0007 remplie → 0008 (`migration.test.ts`, colonnes d'origine identiques) ; copie de la production simulée 0001 → 0008 le 14/12/2026 (empreinte des 9 tables identique avant/après, production intacte, copie supprimée) ; `drizzle-kit generate` : aucune différence.
+
 ## Tables prévues (phases suivantes)
 shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 

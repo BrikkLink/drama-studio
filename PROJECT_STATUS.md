@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
-**Mis à jour :** 13/12/2026
-**Phase actuelle :** 4.4 — adaptateurs d'images Cloudflare + Hugging Face ✅ (testés contre faux serveurs, désactivés) — **en attente de validation avant la 4.5**
-**Prochaine étape :** 4.5 PixVerse (vidéo) après validation ; les vraies générations des critères 12 et 13 attendent la VM, tes comptes et ton accord explicite
+**Mis à jour :** 14/12/2026
+**Phase actuelle :** 4.5 — vidéo PixVerse ✅ (testée contre faux serveur, désactivée) — **en attente de validation avant la 4.6**
+**Prochaine étape :** 4.6 après ta validation ; les vraies générations (images et vidéo) attendent la VM, tes comptes et ton accord explicite
 
-**Avancement estimé :** MVP ≈ 48 % · produit complet ≈ 24 % (2 adaptateurs d'images prêts mais jamais exécutés pour de vrai ; vidéo, voix, production d'épisode et montage à venir)
+**Avancement estimé :** MVP ≈ 53 % · produit complet ≈ 27 % (3 vrais adaptateurs prêts mais jamais exécutés pour de vrai ; voix, production d'épisode et montage à venir)
 
 ## Terminé (avec preuve)
 | Fonctionnalité | Preuve |
@@ -34,6 +34,12 @@
 | Un seul circuit Asset Vault ; fiches et versions validées jamais modifiées par une génération | `real-providers.test.ts` |
 | Travailleur séparé du backend (kill -9, reprise, arrêt propre) | `restart.test.ts` |
 | Garde réseau des tests (sockets, DNS, UDP, proxy) | `real-providers.test.ts` |
+| Clôture 4.4 : aperçu Prompt Factory lié à sa sélection (non-régression), pile e2e fiabilisée, base e2e dédiée | `prompt_factory.py` (16/16 puis 3/3), `real-providers.test.ts` |
+| Faits confirmés / hypothèses par fournisseur ; coût présumé séparé du constaté (y compris fichier invalide réel et simulé) | `real-providers.test.ts`, `real_providers.py` |
+| **Adaptateur PixVerse** : texte → vidéo, image → vidéo, 9:16 / 16:9 / 1:1, durées, résolutions, statuts, codes d'erreur — contre faux serveur | `pixverse.test.ts` (33) |
+| Tâche vidéo longue suivie par le moteur, reprise après arrêt brutal, coupure au téléchargement sans nouvelle génération | `pixverse.test.ts` |
+| Vidéo depuis la référence validée : octets envoyés = fichier stocké, référence intacte | `pixverse.test.ts`, `video.py` |
+| Options vidéo dans l'interface (téléphone + Chrome PC) | `video.py` |
 
 ## Migrations
 | Fichier | Contenu |
@@ -46,21 +52,22 @@
 | `0005_prompt_factory` | 2 tables (modèles de prompts, versions) — ajouts uniquement |
 | `0006_generation_engine` | 7 tables (demandes, tentatives, historique, résultats, coûts, budgets, dépassements) + déclencheurs — ajouts uniquement |
 | `0007_generation_unknown_outcome` | résultat inconnu, nature des coûts imposée, devises, montants à 10 décimales — sans perte |
+| `0008_video_reported_cost` | coût annoncé par le fournisseur sur la tentative — ajouts uniquement |
 
-Vérifiées : base vide → 0007 ; base en 0006 remplie → 0007 (test) ; copie de la production simulée 0001 → 0007 le 14/12/2026 (données identiques, 2ᵉ exécution sans effet, production intacte, copie supprimée).
+Vérifiées : base vide → 0008 ; base en 0007 remplie → 0008 (test) ; copie de la production simulée 0001 → 0008 le 14/12/2026 (empreinte identique, production intacte, copie supprimée).
 
-## Tests (dernier passage : 13/12/2026)
-- Backend : **263 / 263** — `api` 25 · `characters` 35 · `isolation` 10 (93 routes attaquées + 51 attaques par le corps) · `world` 27 · `providers` 30 · `leaks` 7 · `migration` 5 · `prompts` 25 · `generations` 43 · `restart` 5 · `real-providers` 51
-- Navigateur (format téléphone) : `mobile_flow.py` ✅ · `character_vault.py` ✅ · `world_builder.py` ✅ · `providers.py` ✅ · `prompt_factory.py` ✅ · `generations.py` ✅ · `real_providers.py` ✅ (téléphone + PC) — `prompt_factory.py` : 1 échec intermittent sur 7 passages, non reproduit, à analyser
+## Tests (dernier passage : 14/12/2026)
+- Backend : **301 / 301** — dont `real-providers` 56 · `pixverse` 33 · `generations` 43 · `migration` 5 · `restart` 5
+- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` — 10/10 ✅
 - Sauvegarde / restauration : ✅ (voir RECOVERY.md)
 - **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle, `drama-credentials` dans son emballage systemd/sudo (testé en direct)
-- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.4 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
+- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.5 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
 
 ## Restant
 - Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
 - Phase 2b : Asset Vault (tags, collections, favoris, nouvelles versions, métadonnées)
 - Phase 3 : Prompt Factory, plans (shots), export JSON/PDF du storyboard
-- 4.4 : vraies générations Cloudflare / Hugging Face (critères 12, 13) à faire sur la VM avec ton accord · 4.5–4.6 vrais adaptateurs (Cloudflare, PixVerse, Piper) · 4.7 coûts
+- Vraies générations Cloudflare / Hugging Face / PixVerse (critères 7, 8) à faire sur la VM avec ton accord · 4.6 suite des connecteurs (voix…) · 4.7 coûts
 - Phases 5 à 8 : worker média FFmpeg, production, Final Cut, stabilisation
 - Avant mise en ligne : les 4 correctifs listés dans le dossier de préproduction (clés B2 dans backup.env, accès aux métadonnées Oracle, état « dernière sauvegarde », restauration de contrôle mensuelle)
 
@@ -78,6 +85,7 @@ Vérifiées : base vide → 0007 ; base en 0006 remplie → 0007 (test) ; copie 
 - Drizzle ORM au lieu de Prisma · worker média cloud au lieu de l'agent Windows · interface mobile d'abord
 - Moteur : `quota_exhausted` traité comme définitif ; période mensuelle des budgets en UTC ; une seule devise (EUR) ; le travailleur tourne dans le processus du backend (pas de service séparé)
 - Un fournisseur réel sans idempotence ne pourra pas être repris après une réponse perdue : la tentative échoue en « résultat inconnu » (choix volontaire contre la double facturation)
-- Vrais adaptateurs : jamais exécutés contre les vrais services ; taille de sortie Cloudflare (1024²) supposée pour l'estimation ; adresse exacte du routeur Hugging Face à reconfirmer ; comptes Hugging Face gratuits sans crédit inclus
+- Vrais adaptateurs : jamais exécutés contre les vrais services ; taille de sortie Cloudflare (1024²) supposée ; prix Nscale/Hugging Face non publié ; comptes Hugging Face gratuits sans crédit inclus
+- PixVerse : hôte des vidéos (`*.pixverse.ai`) supposé ; vidéo gardée en mémoire jusqu'à 500 Mo au téléchargement ; pas d'annulation chez PixVerse ; remboursement des crédits d'une tâche échouée non suivi ; seul le modèle V6 son coupé est déclaré
 - Budgets : une seule devise par budget, pas de conversion ; un budget par portée/période/nature (pas un par devise)
 - Résolution « exécutée » ou « relancer » : le coût retenu est l'estimation publiée (le fournisseur ne renvoie pas le coût réel)
