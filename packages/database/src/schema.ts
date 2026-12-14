@@ -264,6 +264,11 @@ export const characterVoices = pgTable("character_voices", {
   pronunciation: text("pronunciation"),
   settings: jsonb("settings").notNull().default({}),
   sampleAssetVersionId: uuid("sample_asset_version_id").references(() => assetVersions.id, { onDelete: "restrict" }),
+  /**
+   * Phase 4.6 — version VALIDÉE utilisée par défaut pour ce personnage (tous projets, tous épisodes).
+   * La base refuse qu'elle pointe vers une version non validée ou d'une autre voix.
+   */
+  currentVersionId: uuid("current_version_id"),
   isPrimary: boolean("is_primary").notNull().default(false),
   isCloned: boolean("is_cloned").notNull().default(false),
   /** Obligatoire pour une voix clonée : l'autorisation de la personne a été obtenue. */
@@ -274,8 +279,46 @@ export const characterVoices = pgTable("character_voices", {
   updatedAt: updatedAt(),
 }, (t) => [
   index("character_voices_char_idx").on(t.characterId),
+  uniqueIndex("character_voices_id_char_uq").on(t.id, t.characterId),
+  foreignKey({ name: "character_voices_current_same_voice_fk", columns: [t.currentVersionId, t.id], foreignColumns: [characterVoiceVersions.id, characterVoiceVersions.voiceId] }).onDelete("restrict"),
   uniqueIndex("character_voices_one_primary").on(t.characterId).where(sql`${t.isPrimary} and ${t.archivedAt} is null`),
   check("character_voices_clone_consent", sql`not ${t.isCloned} or ${t.consentConfirmed}`),
+]);
+
+/**
+ * Phase 4.6 — fiche vocale VERSIONNÉE. Chaque version fige : moteur, modèle, voix, langue et accent DÉCLARÉS,
+ * réglages (seulement ceux pris en charge), licence de la voix (copie au moment du choix), échantillon.
+ * Une version validée ne change plus jamais (garde-fou dans la base) ; on en crée une nouvelle.
+ */
+export const characterVoiceVersions = pgTable("character_voice_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  voiceId: uuid("voice_id").notNull(),
+  characterId: uuid("character_id").notNull(),
+  version: integer("version").notNull(),
+  adapterId: text("adapter_id").notNull(),
+  modelId: text("model_id").notNull(),
+  voiceKey: text("voice_key").notNull(),
+  language: text("language").notNull(),
+  accent: text("accent"),
+  params: jsonb("params").notNull().default({}),
+  license: jsonb("license").notNull(),
+  sampleAssetVersionId: uuid("sample_asset_version_id").references(() => assetVersions.id, { onDelete: "restrict" }),
+  basedOnVersionId: uuid("based_on_version_id"),
+  status: referenceStatus("status").notNull().default("draft"),
+  note: text("note"),
+  validatedAt: ts("validated_at"),
+  createdAt: createdAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("character_voice_versions_uq").on(t.voiceId, t.version),
+  uniqueIndex("character_voice_versions_id_voice_uq").on(t.id, t.voiceId),
+  index("character_voice_versions_char_idx").on(t.characterId),
+  foreignKey({ name: "character_voice_versions_voice_fk", columns: [t.voiceId, t.characterId], foreignColumns: [characterVoices.id, characterVoices.characterId] }).onDelete("restrict"),
+  foreignKey({ name: "character_voice_versions_based_on_fk", columns: [t.basedOnVersionId, t.voiceId], foreignColumns: [t.id, t.voiceId] }).onDelete("restrict"),
+  check("character_voice_versions_version", sql`${t.version} >= 1`),
+  check("character_voice_versions_validated_at", sql`(${t.status} = 'validated') = (${t.validatedAt} is not null)`),
+  check("character_voice_versions_language", sql`${t.language} ~ '^[a-z]{2,3}(-[A-Z]{2})?$'`),
+  check("character_voice_versions_keys", sql`char_length(${t.adapterId}) between 1 and 64 and char_length(${t.modelId}) between 1 and 128 and char_length(${t.voiceKey}) between 1 and 128`),
+  check("character_voice_versions_note", sql`${t.note} is null or char_length(${t.note}) <= 500`),
 ]);
 
 // ---------- Structure minimale des épisodes (pour réutiliser les personnages) ----------

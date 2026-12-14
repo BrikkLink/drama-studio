@@ -159,9 +159,10 @@ function safeClassify(adapter: GenerationProvider, err: unknown): ProviderError 
  * Clé utilisable pour un fournisseur précis (servira au moteur de génération, phase 4.3).
  * Un compte en erreur d'authentification, révoqué ou sans clé bloque CE fournisseur seulement.
  */
-export async function resolveUsableCredential(db: Database, p: ProvidersContext, userId: string, adapterId: string): Promise<{ account: AccountRow; credential: Credential }> {
+export async function resolveUsableCredential(db: Database, p: ProvidersContext, userId: string, adapterId: string): Promise<{ account: AccountRow | null; credential: Credential }> {
+  // Phase 4.6 : moteur LOCAL sans authentification (voix) : aucune clé, aucun compte, rien à déchiffrer.
+  if (requireAdapter(p, adapterId).manifest.auth === "none") return { account: null, credential: { apiKey: "" } };
   const keyring = requireKeyring(p);
-  requireAdapter(p, adapterId);
   const [account] = await db.select().from(providerAccounts)
     .where(and(eq(providerAccounts.userId, userId), eq(providerAccounts.adapterId, adapterId))).limit(1);
   if (!account) throw new HttpError(409, "provider_not_configured", "Fournisseur non configuré");
@@ -183,7 +184,7 @@ export async function syncCatalog(db: Database, registry: Map<string, Generation
       for (const model of m.models) {
         const values = {
           adapterId: m.id, modelId: model.id, kind: model.kind, label: model.label,
-          capabilities: { inputs: model.inputs, outputs: model.outputs, async: model.async, ...(model.video ? { video: model.video } : {}) },
+          capabilities: { inputs: model.inputs, outputs: model.outputs, async: model.async, ...(model.video ? { video: model.video } : {}), ...(model.voice ? { voice: model.voice } : {}) },
           pricing: model.pricing ? { ...model.pricing } : null, available: true, isSimulated: m.simulated,
           docsUrl: m.docsUrl, verifiedAt: m.verifiedAt ? new Date(m.verifiedAt) : null, syncedAt: new Date(),
         };

@@ -27,6 +27,8 @@ export interface ModelSpec {
    * Changer de fournisseur vidéo = choisir un autre modèle qui déclare ces mêmes options.
    */
   video?: VideoSpec;
+  /** Phase 4.6 : modèles voix — voix, langues, accents et réglages déclarés. */
+  voice?: VoiceSpec;
   /** Résultat immédiat (false) ou tâche à interroger (true). */
   async: boolean;
   pricing: PriceRule | null;
@@ -93,6 +95,56 @@ export interface VideoParams {
   /** "image" = partir de la 1re image de référence ; "text" = ignorer les images. */
   video_mode?: "text" | "image";
 }
+
+/**
+ * Phase 4.6 — voix. Tout est DÉCLARÉ par l'adaptateur à partir de sa documentation : le studio ne suppose aucune capacité.
+ * Licence d'une voix : vérifiée voix par voix sur sa propre fiche, JAMAIS déduite de la licence du moteur.
+ */
+export interface VoiceLicense {
+  /** Identifiant court (SPDX quand il existe), ex. « CC-BY-4.0 », « CC0-1.0 », « AGPL-3.0 ». */
+  id: string;
+  /** Ce sur quoi porte la licence (ex. « corpus d'entraînement SIWIS »). */
+  appliesTo: string;
+  /** Mention à reproduire (null = aucune exigée par la licence). */
+  attribution: string | null;
+  source: string;
+  checkedAt: string;
+  /** verified = lu sur la fiche officielle ; partial = une partie de la chaîne (modèle de base, document officiel) n'a pas pu être lue. */
+  status: "verified" | "partial";
+  /** Points restant à confirmer, avertissements (copyleft…), en clair. */
+  warnings: string[];
+}
+export interface DeclaredVoice {
+  /** Identifiant de la voix chez le moteur (ex. « ff_siwis », « fr_FR-siwis-medium »). */
+  id: string;
+  label: string;
+  /** Langue déclarée (BCP 47, ex. « fr-FR ») : seule langue possible pour cette voix. */
+  language: string;
+  /** Accent DÉCLARÉ par la documentation ; null = non documenté (jamais inventé). */
+  accent: string | null;
+  gender: "female" | "male" | null;
+  sampleRateHz: number | null;
+  /** Qualité telle que nommée par le moteur (ex. « B- », « medium »), null = non publiée. */
+  quality: string | null;
+  /** null = licence inconnue → voix inutilisable dans le studio. */
+  license: VoiceLicense | null;
+}
+export interface VoiceRange { min: number; max: number; step: number; default: number }
+export interface VoiceSpec {
+  voices: DeclaredVoice[];
+  /**
+   * Réglages RÉELLEMENT pris en charge par le moteur (absents = non pris en charge, jamais proposés) :
+   *  speed : débit (1 = normal, 2 = deux fois plus rapide) ; variation : variation de l'audio (Piper noise_scale) ;
+   *  timbre / emotions : réservés, déclarés seulement si le moteur les documente.
+   */
+  params: { speed?: VoiceRange; variation?: VoiceRange; timbre?: { options: string[] }; emotions?: { options: string[] } };
+  /** Réglages documentés mais volontairement NON proposés en 4.6, avec la raison (ex. mélange de voix). */
+  notExposed: Array<{ name: string; reason: string }>;
+  maxChars: number;
+  outputFormat: "wav";
+}
+/** Réglages vocaux normalisés transmis dans `GenerationInput.params`. */
+export interface VoiceParams { voice_id: string; language: string; speed?: number; variation?: number }
 
 export interface ProviderManifest {
   id: string;

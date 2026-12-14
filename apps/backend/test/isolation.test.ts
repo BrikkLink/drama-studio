@@ -61,6 +61,11 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "POST /api/characters/:id/voices": { url: `/api/characters/${a.character}/voices`, body: { name: "x" } },
     "PATCH /api/characters/:id/voices/:itemId": { url: `/api/characters/${a.character}/voices/${a.voice}`, body: { name: "x" } },
     "POST /api/characters/:id/voices/:itemId/archive": { url: `/api/characters/${a.character}/voices/${a.voice}/archive` },
+    "POST /api/characters/:id/voices/:voiceId/versions": { url: `/api/characters/${a.character}/voices/${a.voice}/versions`, body: { model: "simulated-media/voice-free", voiceKey: "sim-fr-a" } },
+    "POST /api/characters/:id/voices/:voiceId/versions/:versionId/validate": { url: `/api/characters/${a.character}/voices/${a.voice}/versions/${a.voiceVersion}/validate`, body: { makeCurrent: true } },
+    "POST /api/characters/:id/voices/:voiceId/versions/:versionId/reject": { url: `/api/characters/${a.character}/voices/${a.voice}/versions/${a.voiceVersion}/reject` },
+    "POST /api/characters/:id/voices/:voiceId/current": { url: `/api/characters/${a.character}/voices/${a.voice}/current`, body: { versionId: a.voiceVersion } },
+    "POST /api/characters/:id/voices/:voiceId/versions/:versionId/sample": { url: `/api/characters/${a.character}/voices/${a.voice}/versions/${a.voiceVersion}/sample`, body: { assetId: a.audio } },
     "POST /api/characters/:id/references": { url: `/api/characters/${a.character}/references`, body: { kind: "pose", assetId: b.image } },
     "PATCH /api/references/:id": { url: `/api/references/${a.reference}`, body: { isPriority: true } },
     "POST /api/references/:id/versions": { url: `/api/references/${a.reference}/versions`, body: { assetId: b.image, confirmReplaceValidated: true } },
@@ -233,6 +238,7 @@ beforeAll(async () => {
     store.outfit = (await call(cookie, "POST", `/api/characters/${store.character}/outfits`, { name: "Tenue" })).json().item.id;
     store.expression = (await call(cookie, "POST", `/api/characters/${store.character}/expressions`, { name: "Joie" })).json().item.id;
     store.voice = (await call(cookie, "POST", `/api/characters/${store.character}/voices`, { name: "Voix", sampleAssetId: store.audio })).json().item.id;
+    store.voiceVersion = (await call(cookie, "POST", `/api/characters/${store.character}/voices/${store.voice}/versions`, { model: "simulated-media/voice-free", voiceKey: "sim-fr-a" })).json().voice.versions[0].id;
     const ref = (await call(cookie, "POST", `/api/characters/${store.character}/references`, { kind: "portrait", assetId: store.image })).json();
     store.reference = ref.reference.id;
     store.version1 = ref.version.id;

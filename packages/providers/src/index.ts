@@ -1,11 +1,12 @@
 export * from "./types.js";
 export { providerError, redactSecret } from "./errors.js";
-export { createFakeProvider, resetSimulatedProvider, simulatedProviderStats } from "./fake.js";
+export { createFakeProvider, resetSimulatedProvider, simulatedProviderStats, SIM_VOICE } from "./fake.js";
 export { simulatedMp4, simulatedPng, simulatedWav } from "./simmedia.js";
 export { createCloudflareProvider } from "./cloudflare.js";
 export { createHuggingFaceProvider } from "./huggingface.js";
 export { createPixverseProvider, classifyPixverse, pixverseOptions, pixverseCreditsPerSecond } from "./pixverse.js";
 export { classifyNetworkError, classifyStatus, downloadToFile, discardDownloadFiles, type HttpDeps } from "./http.js";
+export { checkVoiceParams, createLocalVoiceProvider, kokoroManifest, piperManifest, runVoiceRunner, translateKokoro, translatePiper, VOICE_PROTOCOL, type VoiceRunnerConfig } from "./voice.js";
 
 import { createCloudflareProvider } from "./cloudflare.js";
 import { createFakeProvider } from "./fake.js";
@@ -13,6 +14,11 @@ import type { HttpDeps } from "./http.js";
 import { createHuggingFaceProvider } from "./huggingface.js";
 import { createPixverseProvider } from "./pixverse.js";
 import type { GenerationProvider, ProviderManifest } from "./types.js";
+import { createLocalVoiceProvider, kokoroManifest, piperManifest, translateKokoro, translatePiper } from "./voice.js";
+
+/** Phase 4.6 — moteurs vocaux LOCAUX (aucun réseau). Créés seulement si un exécutant est configuré. */
+export const LOCAL_VOICE_ENGINE_IDS = ["kokoro", "piper"] as const;
+export type LocalVoiceEngineId = (typeof LOCAL_VOICE_ENGINE_IDS)[number];
 
 export const REAL_PROVIDER_IDS = ["cloudflare", "huggingface", "pixverse"] as const;
 export type RealProviderId = (typeof REAL_PROVIDER_IDS)[number];
@@ -34,6 +40,13 @@ export interface RegistryOptions {
   downloadDir?: string;
   /** TESTS uniquement (avec des origines de remplacement) : intervalle minimal d'interrogation abaissé. */
   minPollIntervalSec?: number;
+  /**
+   * Phase 4.6 — exécutants des moteurs vocaux locaux (chemin absolu + arguments fixes). Vide par défaut :
+   * aucun moteur vocal n'est créé. En phase 4.6, seuls de FAUX exécutables sont configurés (tests).
+   */
+  voiceRunners?: Partial<Record<LocalVoiceEngineId, { command: string; args?: string[] }>>;
+  voiceTimeoutMs?: number;
+  maxVoiceBytes?: number;
 }
 
 /**
@@ -43,6 +56,16 @@ export interface RegistryOptions {
  */
 export function createRegistry(opts: RegistryOptions): Map<string, GenerationProvider> {
   const list: GenerationProvider[] = [];
+  for (const id of LOCAL_VOICE_ENGINE_IDS) {
+    const r = opts.voiceRunners?.[id];
+    if (!r) continue;
+    if (!r.command.startsWith("/")) throw new Error(`Exécutant vocal « ${id} » : chemin absolu exigé`);
+    const timeoutMs = opts.voiceTimeoutMs ?? 120_000, maxBytes = opts.maxVoiceBytes ?? 50 * 1024 * 1024;
+    const cfg = { command: r.command, args: r.args ?? [], workDir: opts.downloadDir ?? "/tmp/drama-voice", timeoutMs, maxOutputBytes: maxBytes };
+    list.push(id === "kokoro"
+      ? createLocalVoiceProvider(kokoroManifest(timeoutMs, maxBytes), cfg, translateKokoro)
+      : createLocalVoiceProvider(piperManifest(timeoutMs, maxBytes), cfg, translatePiper));
+  }
   if (opts.simulated) {
     const file = (id: string) => (opts.simulatedStateDir ? `${opts.simulatedStateDir}/${id}.json` : undefined);
     list.push(createFakeProvider({ id: "simulated-image", label: "Simulateur images", kinds: ["image"], stateFile: file("simulated-image") }));
@@ -79,7 +102,14 @@ export function assertManifest(m: ProviderManifest): void {
   need(m.evidence?.confirmed, "evidence.confirmed"); need(m.evidence?.assumptions, "evidence.assumptions");
   if (!m.simulated && !m.evidence?.confirmed?.length) missing.push("evidence.confirmed (fournisseur réel : sources officielles exigées)");
   if (!m.credentialFields?.length && m.auth !== "none") missing.push("credentialFields");
-  if (!m.simulated && (!m.docsUrl || !m.verifiedAt || !m.network.hosts.length)) missing.push("docsUrl/verifiedAt/network.hosts (fournisseur réel)");
+  // Moteur LOCAL (auth « none ») : aucun hôte réseau, c'est voulu ; un fournisseur en ligne doit lister ses hôtes.
+  const local = m.auth === "none";
+  if (!m.simulated && (!m.docsUrl || !m.verifiedAt || (!local && !m.network.hosts.length))) missing.push("docsUrl/verifiedAt/network.hosts (fournisseur réel)");
+  if (local && m.network.hosts.length) missing.push("moteur local : aucun hôte réseau autorisé");
+  // Phase 4.6 : toute voix déclarée par un vrai moteur porte une licence lue sur SA fiche (source + date).
+  for (const model of m.models) for (const v of model.voice?.voices ?? []) {
+    if (!m.simulated && (!v.license || !v.license.source || !v.license.checkedAt)) missing.push(`licence de la voix ${v.id}`);
+  }
   for (const model of m.models) {
     need(model.pricing, `models.${model.id}.pricing`);
     if (model.inputs.imageRefs > 0 && !m.capabilities.referenceImages) missing.push(`models.${model.id}.imageRefs incohérent`);

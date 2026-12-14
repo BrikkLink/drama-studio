@@ -122,8 +122,11 @@ describe("parcours nominal (image synchrone, vidéo et voix asynchrones)", () =>
     expect(execs(g.id).executions).toBe(1);
   });
 
-  it("voix : vrai WAV rangé en audio", async () => {
-    const g = (await create(A, ids.voice, "simulated-media/voice-free", "bonjour")).json().generation;
+  it("voix : vrai WAV rangé en audio (avec la fiche vocale du personnage, phase 4.6)", async () => {
+    const voiceId = (await call(A, "POST", `/api/characters/${ids.char}/voices`, { name: "Voix" })).json().item.id;
+    const ver = (await call(A, "POST", `/api/characters/${ids.char}/voices/${voiceId}/versions`, { model: "simulated-media/voice-free", voiceKey: "sim-fr-a" })).json().voice.versions[0].id;
+    await call(A, "POST", `/api/characters/${ids.char}/voices/${voiceId}/versions/${ver}/validate`, { makeCurrent: true });
+    const g = (await create(A, ids.voice, "simulated-media/voice-free", "bonjour", { voice: { voiceId } })).json().generation;
     expect((await settle(g.id)).status).toBe("succeeded");
     expect((await call(A, "GET", `/api/generations/${g.id}`)).json().generation.results[0]).toMatchObject({ mimeType: "audio/wav", kind: "audio" });
   });

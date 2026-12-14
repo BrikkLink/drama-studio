@@ -175,3 +175,30 @@ Une tâche bloquée chez un fournisseur sans annulation confirmée n'est plus re
 
 ### Remboursements (`refund_records`, ajout seul)
 Chaque fournisseur déclare sa facturation (`billing` : débit à l'acceptation, remboursement possible / jamais / sans objet, confirmation manuelle). Débit annoncé + échec après acceptation → coût réel « rapporté » + remboursement **inconnu**. Coût net = coût − remboursement **confirmé** ; un remboursement inconnu n'est jamais déduit (budgets, résumé, fiche). Seul l'utilisateur confirme (« remboursement constaté : montant » ou « aucun ») : aucun fournisseur ne documente de confirmation automatique (le relevé PixVerse ne montre que des débits). La base impose : coût réel chiffré du même compte et de la même génération, même devise, montant ≤ coût, état final définitif, ni modification ni suppression.
+
+## Phase 4.6 — voix (architecture indépendante du moteur)
+
+### Protocole `drama-voice/1`
+Le studio ne parle à aucun moteur vocal directement. Il lance un **exécutant** :
+- chemin absolu configuré par le serveur (`VOICE_RUNNERS`) ;
+- aucun argument variable, **sans shell**, environnement réduit (`PATH`, `LANG`), dossier de travail dédié ;
+- délai maximal puis arrêt forcé (SIGKILL), inférieur au délai d'envoi du moteur de production (contrôlé par la configuration).
+
+La requête JSON passe par l'entrée standard : texte, voix, réglages traduits, fichier de sortie imposé. L'exécutant écrit un WAV et répond par une ligne JSON. Le fichier est contrôlé (en-tête WAV, taille), puis importé par le **même circuit Asset Vault** (flux depuis le disque) et supprimé.
+
+Ajouter ou remplacer un moteur = un exécutant + une déclaration (`ModelSpec.voice` : voix, langue, accent, genre, qualité, **licence de chaque voix**, réglages réellement pris en charge, réglages documentés mais non proposés). Rien d'autre ne change.
+
+### Moteurs déclarés (aucun installé)
+- **Kokoro-82M** : premier candidat, une voix française (`ff_siwis`), réglage de débit.
+- **Piper** : alternative légère, 3 voix françaises à un locuteur, débit et variation.
+- Licences et faisabilité ARM : `docs/VOICE_ENGINES.md`.
+- Tests : uniquement un **faux exécutable** (`apps/backend/test/fake-voice-runner.mjs`).
+
+### Fiche vocale versionnée (Character Vault)
+- `character_voice_versions` : moteur, modèle, voix, langue et accent **recopiés de la déclaration**, réglages vérifiés, licence copiée, échantillon, version d'origine.
+- Une version validée ou rejetée est **figée par la base** (ni modification, ni suppression).
+- La voix « en service » (`character_voices.current_version_id`) est toujours une version validée. Elle ne change que sur choix explicite (`makeCurrent` obligatoire à la validation, ou `/current`).
+- Les générations l'utilisent par défaut, sur **tous les épisodes et toutes les séries**. Chaque génération garde la version utilisée (`params.voice_version_id`).
+- Un brouillon ne sert qu'à une écoute d'essai, signalée comme telle.
+- Une voix qui a une version validée ne peut plus voir ses anciens champs techniques modifiés (contrôle dans l'API et dans la base).
+- Aucun clonage : une voix marquée clonée ne reçoit aucune version.

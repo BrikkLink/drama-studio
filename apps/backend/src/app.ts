@@ -12,6 +12,7 @@ import type { LocalStorage } from "./lib/storage.js";
 import type { AssetImporter } from "./lib/asset-import.js";
 import { assetRoutes } from "./routes/assets.js";
 import { characterRoutes } from "./routes/characters.js";
+import { voiceRoutes } from "./routes/voices.js";
 import { environmentRoutes } from "./routes/environments.js";
 import { episodeRoutes } from "./routes/episodes.js";
 import { sceneRoutes } from "./routes/scenes.js";
@@ -136,6 +137,7 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   await app.register(async (s) => assetRoutes(s, ctx));
   await app.register(async (s) => dashboardRoutes(s, ctx));
   await app.register(async (s) => characterRoutes(s, ctx));
+  await app.register(async (s) => voiceRoutes(s, ctx));
   await app.register(async (s) => episodeRoutes(s, ctx));
   await app.register(async (s) => environmentRoutes(s, ctx));
   await app.register(async (s) => sceneRoutes(s, ctx));

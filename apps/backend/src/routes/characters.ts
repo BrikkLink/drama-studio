@@ -18,6 +18,7 @@ import { logActivity } from "../lib/activity.js";
 import { HttpError, badRequest, notFound } from "../lib/errors.js";
 import { ownedCharacter, ownedProject, resolveAssetVersion } from "../lib/ownership.js";
 import { CHARACTER_REFERENCES, addVersion, registerReferenceRoutes, withVersions } from "../lib/references.js";
+import { voiceVersions } from "./voices.js";
 
 const uuid = z.string().uuid();
 const idParam = z.object({ id: uuid });
@@ -264,6 +265,12 @@ export async function characterRoutes(app: FastifyInstance, { db }: AppContext) 
     const [existing] = await db.select().from(characterVoices)
       .where(and(eq(characterVoices.id, itemId), eq(characterVoices.characterId, id), isNull(characterVoices.archivedAt))).limit(1);
     if (!existing) throw notFound("Voix introuvable");
+    // Phase 4.6 : une voix qui a une version VALIDÉE ne se modifie plus en silence (nom, voix principale et
+    // prononciation restent modifiables ; le reste passe par une nouvelle version). Garde-fou aussi dans la base.
+    const TECH = ["provider", "providerVoiceId", "speed", "tone", "sampleAssetId", "isCloned"] as const;
+    if (existing.currentVersionId && TECH.some((k) => input[k] !== undefined)) {
+      throw new HttpError(409, "voice_locked", "Voix validée : ses réglages ne se modifient plus. Crée une nouvelle version.");
+    }
     const merged = { isCloned: input.isCloned ?? existing.isCloned, consentConfirmed: input.consentConfirmed ?? existing.consentConfirmed };
     const values = await voiceValues(user.id, { ...input, ...merged });
     const row = await db.transaction(async (tx) => {
@@ -314,6 +321,7 @@ async function loadCharacterDetail(db: Database, character: typeof characters.$i
   ]);
 
   const references = await withVersions(db, CHARACTER_REFERENCES, refs);
+  const versions = await voiceVersions(db, voices.map((v) => v.voice.id), new Map(voices.map((v) => [v.voice.id, v.voice.currentVersionId])));
 
   return {
     character,
@@ -321,7 +329,7 @@ async function loadCharacterDetail(db: Database, character: typeof characters.$i
     references,
     outfits,
     expressions,
-    voices: voices.map((v) => ({ ...v.voice, sample: v.sampleAssetId ? { assetId: v.sampleAssetId, version: v.sampleVersion } : null })),
+    voices: voices.map((v) => ({ ...v.voice, sample: v.sampleAssetId ? { assetId: v.sampleAssetId, version: v.sampleVersion } : null, versions: versions.get(v.voice.id) ?? [] })),
     episodes: episodeRows,
   };
 }

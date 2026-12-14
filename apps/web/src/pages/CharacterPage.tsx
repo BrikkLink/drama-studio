@@ -7,6 +7,8 @@ import { api, errorMessage, fileUrl } from "../lib/api";
 import { AssetPicker } from "../components/AssetPicker";
 import { ReferenceTile, useReferenceActions, type BaseReference } from "../components/references";
 import { Area, ErrorText, Field, ListEditor, Sheet, formText } from "../components/ui";
+import { VoiceVersions } from "../components/voice-versions";
+import type { VoiceVersionInfo } from "@drama/shared";
 
 // ----------------------------------------------------------------- types
 
@@ -23,6 +25,7 @@ interface Voice {
   id: string; name: string; provider: string | null; providerVoiceId: string | null; speed: number | null; tone: string | null;
   pronunciation: string | null; isPrimary: boolean; isCloned: boolean; consentConfirmed: boolean; consentNote: string | null;
   sample: { assetId: string; version: number } | null;
+  currentVersionId: string | null; versions: VoiceVersionInfo[];
 }
 interface Detail {
   character: Character;
@@ -352,9 +355,9 @@ function VoicesTab({ characterId, voices, onChange }: { characterId: string; voi
                   {v.isPrimary && <span className="rounded-md bg-brand/20 px-2 py-0.5 text-xs text-brand-2">Principale</span>}
                   {v.isCloned && <span className="rounded-md bg-line px-2 py-0.5 text-xs">Clonée · autorisée</span>}
                 </p>
-                <p className="text-sm text-muted">
-                  {[v.provider, v.providerVoiceId && `id ${v.providerVoiceId}`, v.speed && `vitesse ×${v.speed}`, v.tone].filter(Boolean).join(" · ") || "Aucun fournisseur renseigné"}
-                </p>
+                {(v.provider || v.providerVoiceId || v.speed || v.tone) && <p className="text-sm text-muted">
+                  Notes libres : {[v.provider, v.providerVoiceId && `id ${v.providerVoiceId}`, v.speed && `vitesse ×${v.speed}`, v.tone].filter(Boolean).join(" · ")}
+                </p>}
                 {v.pronunciation && <p className="text-sm text-muted">Prononciation : {v.pronunciation}</p>}
               </div>
               <div className="flex shrink-0 gap-1">
@@ -366,6 +369,7 @@ function VoicesTab({ characterId, voices, onChange }: { characterId: string; voi
               </div>
             </div>
             {v.sample && <audio src={fileUrl(v.sample.assetId, v.sample.version)} controls preload="none" className="w-full" />}
+            <VoiceVersions characterId={characterId} voiceId={v.id} versions={v.versions} cloned={v.isCloned} onChange={onChange} />
           </li>
         ))}
       </ul>
@@ -391,24 +395,31 @@ function VoiceForm({ characterId, voice, onClose, onSaved }: { characterId: stri
       consentNote: formText(f, "consentNote"),
     };
     if (sample !== undefined) body.sampleAssetId = sample;
+    // Voix validée : seuls le nom, la prononciation et « voix principale » se modifient (le reste est figé).
+    const payload = voice?.currentVersionId
+      ? { name: body.name, pronunciation: body.pronunciation, isPrimary: body.isPrimary }
+      : body;
     void save.run(async () => {
-      if (voice) await api.patch(`/api/characters/${characterId}/voices/${voice.id}`, body);
-      else await api.post(`/api/characters/${characterId}/voices`, body);
+      if (voice) await api.patch(`/api/characters/${characterId}/voices/${voice.id}`, payload);
+      else await api.post(`/api/characters/${characterId}/voices`, payload);
       onSaved();
     });
   }
+  const locked = Boolean(voice?.currentVersionId);
   const sampleLabel = sample === undefined ? (voice?.sample ? "Échantillon actuel conservé" : "Aucun échantillon") : sample ? "Nouvel échantillon choisi" : "Échantillon retiré";
   return (
     <Sheet title={voice ? "Modifier la voix" : "Associer une voix"} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
         <Field label="Nom de la voix" name="name" defaultValue={voice?.name} required maxLength={120} />
+        {locked && <p className="rounded-xl bg-ink p-3 text-sm text-muted" data-testid="voice-locked">Voix validée : ses réglages sont figés. Pour changer la voix, crée une nouvelle version dans la fiche.</p>}
+        {!locked && <p className="text-sm text-muted">Notes libres (les réglages utilisés pour générer se définissent dans les versions de la voix).</p>}
+        <fieldset disabled={locked} className="space-y-3 disabled:opacity-50">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Fournisseur (ex. ElevenLabs)" name="provider" defaultValue={voice?.provider} maxLength={60} />
           <Field label="Identifiant de la voix chez le fournisseur" name="providerVoiceId" defaultValue={voice?.providerVoiceId} maxLength={200} />
           <Field label="Vitesse (0,25 à 4)" name="speed" defaultValue={voice?.speed} type="number" />
           <Field label="Ton" name="tone" defaultValue={voice?.tone} maxLength={500} />
         </div>
-        <Area label="Prononciation" name="pronunciation" defaultValue={voice?.pronunciation} maxLength={2000} />
         <div className="rounded-xl border border-line p-3">
           <p className="mb-2 text-sm">{sampleLabel}</p>
           <div className="grid grid-cols-2 gap-2">
@@ -416,9 +427,11 @@ function VoiceForm({ characterId, voice, onClose, onSaved }: { characterId: stri
             <button type="button" className="btn-ghost text-sm" onClick={() => setSample(null)}>Retirer</button>
           </div>
         </div>
+        </fieldset>
+        <Area label="Prononciation" name="pronunciation" defaultValue={voice?.pronunciation} maxLength={2000} />
         <label className="flex min-h-11 items-center gap-3"><input type="checkbox" name="isPrimary" defaultChecked={voice?.isPrimary} className="h-5 w-5 accent-[#c8501e]" />Voix principale</label>
-        <label className="flex min-h-11 items-center gap-3"><input type="checkbox" checked={cloned} onChange={(e) => setCloned(e.target.checked)} className="h-5 w-5 accent-[#c8501e]" />Voix clonée d'une vraie personne</label>
-        {cloned && (
+        {!locked && <label className="flex min-h-11 items-center gap-3"><input type="checkbox" checked={cloned} onChange={(e) => setCloned(e.target.checked)} className="h-5 w-5 accent-[#c8501e]" />Voix clonée d'une vraie personne</label>}
+        {cloned && !locked && (
           <div className="space-y-3 rounded-xl border border-brand/50 p-3">
             <label className="flex items-start gap-3"><input type="checkbox" name="consentConfirmed" defaultChecked={voice?.consentConfirmed} className="mt-1 h-5 w-5 accent-[#c8501e]" />
               <span>Je confirme avoir l'autorisation de la personne dont la voix est clonée.</span></label>

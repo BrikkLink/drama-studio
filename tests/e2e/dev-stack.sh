@@ -22,11 +22,12 @@ portsfree || { echo "ports encore occupés" >&2; exit 1; }
 psql "$E2E_DATABASE_URL" -q -c "drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;"
 DATABASE_URL="$E2E_DATABASE_URL" node /home/claude/drama-studio/packages/database/dist/migrate.js
 rm -rf /tmp/e2e/storage && mkdir -p /tmp/e2e/storage
-EXTRA=""
+# Phase 4.6 : moteurs vocaux servis par le FAUX exécutable (aucun modèle réel).
+EXTRA="VOICE_RUNNERS=kokoro=/home/claude/drama-studio/apps/backend/test/fake-voice-runner.mjs,piper=/home/claude/drama-studio/apps/backend/test/fake-voice-runner.mjs VOICE_TIMEOUT_SEC=1"
 if [ -n "$E2E_REAL_FAKES" ]; then
   (cd /home/claude/drama-studio && nohup npx tsx tests/e2e/fake_servers.mts 4555 4556 4557 > /tmp/e2e/fakes.log 2>&1 < /dev/null &)
   sleep 2
-  EXTRA="REAL_PROVIDERS=cloudflare,huggingface,pixverse PROVIDER_ENDPOINT_OVERRIDES=cloudflare=http://127.0.0.1:4555,huggingface=http://127.0.0.1:4556,pixverse=http://127.0.0.1:4557 PROVIDER_TIMEOUT_MS=3000 GENERATION_SUBMIT_TIMEOUT_MS=2000 PROVIDER_MIN_POLL_SEC=0 GENERATION_POLL_MS=500"
+  EXTRA="$EXTRA REAL_PROVIDERS=cloudflare,huggingface,pixverse PROVIDER_ENDPOINT_OVERRIDES=cloudflare=http://127.0.0.1:4555,huggingface=http://127.0.0.1:4556,pixverse=http://127.0.0.1:4557 PROVIDER_TIMEOUT_MS=3000 GENERATION_SUBMIT_TIMEOUT_MS=2000 PROVIDER_MIN_POLL_SEC=0 GENERATION_POLL_MS=500"
 fi
 cd /home/claude/drama-studio/apps/backend
 env $EXTRA NODE_ENV=development DATABASE_URL="$E2E_DATABASE_URL" STORAGE_DIR=/tmp/e2e/storage WEB_ORIGIN=http://localhost:4173 \

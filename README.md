@@ -3,7 +3,7 @@
 Studio personnel de production audiovisuelle assistée par IA (mini-séries, films courts, contenus verticaux).
 100 % cloud, piloté depuis un smartphone (PWA installable).
 
-**Statut : Phase 4.5 bis — clôture de la vidéo PixVerse (téléchargements en flux avec reprise, annulation précise, remboursements), testée contre un faux serveur local (désactivée, aucun appel réel), en attente de validation avant la 4.6.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Statut : Phase 4.6 — voix : architecture indépendante du moteur (Kokoro et Piper déclarés, licences vérifiées voix par voix), fiche vocale versionnée et protégée ; testée avec un faux exécutable (aucun modèle réel), en attente de validation avant la 4.7.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Ce qui fonctionne aujourd'hui
 - Compte administrateur (le 1er inscrit), connexion par session sécurisée
@@ -18,6 +18,7 @@ Studio personnel de production audiovisuelle assistée par IA (mini-séries, fil
 - Vrais adaptateurs d'images Cloudflare Workers AI et Hugging Face : **désactivés par défaut**, testés uniquement contre de faux serveurs locaux ; « résultat inconnu » avec résolution contrôlée ; travailleur de génération séparable (`dist/worker.js`)
 - Vidéo PixVerse (désactivée, faux serveur uniquement) : 9:16 / 16:9 / carré, durée, résolution, départ depuis le texte ou depuis l'image de référence validée d'un personnage ; options vidéo neutres pour pouvoir changer de fournisseur
 - Annulation suivie jusqu'au bout (même chez un fournisseur qui ne sait pas annuler) et remboursements comptés seulement une fois confirmés
+- Fiche vocale versionnée : chaque personnage garde la même voix sur tous les épisodes ; licences de chaque voix affichées
 - Une seule application responsive : téléphone (S26) et Chrome sur PC
 - Dashboard avec chiffres réels uniquement
 

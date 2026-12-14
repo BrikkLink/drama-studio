@@ -39,8 +39,11 @@ export const ASPECT_LABELS: Record<string, string> = {
   "2:3": "2:3 · vertical", "3:2": "3:2 · horizontal", "21:9": "21:9 · cinéma",
 };
 
+/** Phase 4.6 : voix du personnage (version courante validée par défaut, ou une version précise pour une écoute d'essai). */
+export const voiceSelectionSchema = z.object({ voiceId: z.string().uuid(), versionId: z.string().uuid().optional() }).strict();
 export const generationCreateSchema = promptContextSchema.extend({
   video: videoOptionsSchema.optional(),
+  voice: voiceSelectionSchema.optional(),
   templateId: z.string().uuid(),
   model: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}\/[a-z0-9][a-z0-9._-]{0,80}$/),
   episodeId: z.string().uuid().optional(),
@@ -127,6 +130,8 @@ export interface GenerationInfo {
   /** Issue inconnue chez un fournisseur sans idempotence : jamais renvoyée automatiquement. */
   outcomeUnknown: boolean; unknownResolution: UnknownResolution | null; unknownResolvedAt: string | null;
   cancelState: CancelState | null; watchUntil: string | null;
+  /** Voix utilisée (phase 4.6) : version figée de la fiche vocale du personnage. */
+  voice: { voiceId: string; versionId: string; version: number; voiceKey: string; language: string; draft: boolean } | null;
   /** Options vidéo demandées (vidéo uniquement) et nombre d'images de référence envoyées. */
   video: VideoOptions | null; referencesSent: number;
   estimated: { amount: number | null; currency: string; nature: CostNature };

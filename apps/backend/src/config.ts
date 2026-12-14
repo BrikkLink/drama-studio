@@ -40,6 +40,13 @@ const schema = z.object({
   PROVIDER_VIDEO_MAX_MB: z.coerce.number().int().min(1).max(2048).default(500),
   /** TESTS : intervalle minimal d'interrogation des fournisseurs (n'agit qu'avec des origines de remplacement). */
   PROVIDER_MIN_POLL_SEC: z.coerce.number().min(0).optional(),
+  /**
+   * Phase 4.6 — exécutants des moteurs vocaux LOCAUX : « kokoro=/chemin/absolu,piper=/chemin/absolu ». Vide par défaut :
+   * aucun moteur vocal. En 4.6, seul un FAUX exécutable est configuré, pour les tests.
+   */
+  VOICE_RUNNERS: z.string().regex(/^((kokoro|piper)=\/[A-Za-z0-9._\/-]{1,300})?(,(kokoro|piper)=\/[A-Za-z0-9._\/-]{1,300})*$/).default(""),
+  /** Délai maximal d'un moteur vocal local, puis arrêt forcé. Doit rester INFÉRIEUR au délai d'envoi du moteur de production. */
+  VOICE_TIMEOUT_SEC: z.coerce.number().int().min(1).max(600).default(60),
   // ---- moteur de génération (phase 4.3)
   GENERATION_WORKER: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
   GENERATION_LEASE_MS: z.coerce.number().int().min(200).default(120_000),
@@ -55,7 +62,9 @@ const schema = z.object({
   RATE_LIMIT_PER_MIN: z.coerce.number().int().min(10).default(300),
   /** Lancements de génération par minute et par client (protection contre les rafales). */
   GENERATION_RATE_LIMIT_PER_MIN: z.coerce.number().int().min(1).default(30),
-}).refine((c) => c.GENERATION_LEASE_MS > c.GENERATION_SUBMIT_TIMEOUT_MS, { path: ["GENERATION_LEASE_MS"], message: "doit dépasser GENERATION_SUBMIT_TIMEOUT_MS" });
+}).refine((c) => c.GENERATION_LEASE_MS > c.GENERATION_SUBMIT_TIMEOUT_MS, { path: ["GENERATION_LEASE_MS"], message: "doit dépasser GENERATION_SUBMIT_TIMEOUT_MS" })
+  // Phase 4.6 : l'exécutant vocal est arrêté AVANT que le moteur de production n'abandonne l'envoi (aucun processus orphelin).
+  .refine((c) => !c.VOICE_RUNNERS || c.VOICE_TIMEOUT_SEC * 1000 < c.GENERATION_SUBMIT_TIMEOUT_MS, { path: ["VOICE_TIMEOUT_SEC"], message: "doit rester inférieur à GENERATION_SUBMIT_TIMEOUT_MS" });
 
 export type AppConfig = Omit<z.infer<typeof schema>, "RP_ID" | "ENABLE_SIMULATED_PROVIDERS" | "REAL_PROVIDERS" | "PROVIDER_ENDPOINT_OVERRIDES"> & {
   RP_ID: string; isProd: boolean; simulatedProviders: boolean;

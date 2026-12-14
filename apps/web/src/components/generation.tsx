@@ -8,6 +8,7 @@ import {
 } from "@drama/shared";
 import { ApiError, api, errorMessage } from "../lib/api";
 import { ErrorText } from "./ui";
+import { VoicePicker } from "./voice-versions";
 
 const STATUS_CLS: Record<GenerationStatus, string> = {
   queued: "bg-line text-muted", preparing: "bg-sky-500/20 text-sky-300", running: "bg-amber-500/20 text-amber-300",
@@ -87,13 +88,17 @@ export function LaunchGeneration({ context }: { context: Record<string, unknown>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [overBudget, setOverBudget] = useState<string | null>(null);
-  const models = useQuery({ queryKey: ["provider-models"], queryFn: () => api.get<{ items: Array<{ adapterId: string; modelId: string; capabilities: { video?: VideoSpecInfo } }> }>("/api/providers/models") });
-  const spec = models.data?.items.find((m) => `${m.adapterId}/${m.modelId}` === context.model)?.capabilities.video;
+  const models = useQuery({ queryKey: ["provider-models"], queryFn: () => api.get<{ items: Array<{ adapterId: string; modelId: string; capabilities: { video?: VideoSpecInfo; voice?: unknown } }> }>("/api/providers/models") });
+  const caps = models.data?.items.find((m) => `${m.adapterId}/${m.modelId}` === context.model)?.capabilities;
+  const spec = caps?.video;
+  // Phase 4.6 : modèle de voix → la voix du personnage (version en service, ou un brouillon à écouter).
+  const isVoice = Boolean(caps?.voice);
+  const [voice, setVoice] = useState<{ voiceId: string; versionId?: string } | null>(null);
   const [video, setVideo] = useState<VideoState | null>(null);
   useEffect(() => {
     if (spec && !video) setVideo({ duration_sec: spec.defaultDurationSec, resolution: spec.defaultResolution, aspect_ratio: spec.defaultAspectRatio, video_mode: "auto" });
   }, [spec, video]);
-  const body = () => ({ ...context, ...(spec && video ? { video: {
+  const body = () => ({ ...context, ...(isVoice && voice ? { voice } : {}), ...(spec && video ? { video: {
     duration_sec: video.duration_sec, resolution: video.resolution, aspect_ratio: video.aspect_ratio, ...(video.video_mode !== "auto" ? { video_mode: video.video_mode } : {}),
   } } : {}) });
 
@@ -105,7 +110,7 @@ export function LaunchGeneration({ context }: { context: Record<string, unknown>
     } catch (e) { setEst(null); setError(errorMessage(e)); } finally { setBusy(false); }
   };
   // Options vidéo modifiées après l'estimation : nouvelle estimation (et nouvelle clé : c'est une autre demande).
-  const videoKey = JSON.stringify(video);
+  const videoKey = JSON.stringify([video, voice]);
   useEffect(() => { if (est) void estimate(); }, [videoKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const launch = async (confirmBudgetOverride = false) => {
     setError(null); setBusy(true);
@@ -118,11 +123,12 @@ export function LaunchGeneration({ context }: { context: Record<string, unknown>
     } finally { setBusy(false); }
   };
 
-  const options = spec && video ? <VideoOptions spec={spec} value={video} onChange={setVideo} startImage={est?.startImage} /> : null;
+  const options = spec && video ? <VideoOptions spec={spec} value={video} onChange={setVideo} startImage={est?.startImage} />
+    : isVoice ? <VoicePicker characterId={(context.characterId as string | undefined) ?? null} value={voice} onChange={setVoice} /> : null;
   if (!est) return (
     <>
       {options}
-      <button className="btn-primary w-full" disabled={busy} onClick={() => void estimate()}><Play size={20} />Lancer la génération…</button>
+      <button className="btn-primary w-full" disabled={busy || (isVoice && !voice)} onClick={() => void estimate()}><Play size={20} />Lancer la génération…</button>
       <ErrorText error={error} />
     </>
   );

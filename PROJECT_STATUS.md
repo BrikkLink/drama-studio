@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
 **Mis à jour :** 14/12/2026
-**Phase actuelle :** 4.5 bis — clôture 4.5 ✅ (PixVerse revérifié, téléchargements en flux, annulation précise, remboursements) — **en attente de validation avant la 4.6**
-**Prochaine étape :** 4.6 (voix) après ta validation — plan dans `docs/PHASE_4_6_PLAN.md`, 3 décisions à prendre ; les vraies générations attendent la VM, tes comptes et ton accord explicite
+**Phase actuelle :** 4.6 — voix ✅ (architecture indépendante du moteur, fiche vocale versionnée ; faux exécutable, aucun modèle réel) — **en attente de validation avant la 4.7**
+**Prochaine étape :** 4.7 après ta validation. Les vraies générations (image, vidéo, voix) attendent la VM, tes comptes et ton accord explicite
 
-**Avancement estimé :** MVP ≈ 55 % · produit complet ≈ 28 % (3 vrais adaptateurs prêts mais jamais exécutés pour de vrai ; voix, production d'épisode et montage à venir)
+**Avancement estimé :** MVP ≈ 58 % · produit complet ≈ 30 % (connecteurs image, vidéo, voix prêts mais jamais exécutés pour de vrai ; production d'épisode et montage à venir)
 
 ## Terminé (avec preuve)
 | Fonctionnalité | Preuve |
@@ -43,6 +43,8 @@
 | Téléchargement vidéo en flux, reprise vérifiée (Range/If-Range/ETag), contenu changé → repart de zéro, nettoyage | `pixverse.test.ts` |
 | Annulation : 6 issues précises, observation en lecture seule, jamais de relance d'une annulée | `cancel-refunds.test.ts`, `pixverse.test.ts`, `video.py` |
 | Remboursements : inconnu jamais déduit, confirmé déduit du net et du budget, garde-fous SQL, isolation | `cancel-refunds.test.ts`, `video.py` |
+| Voix : protocole `drama-voice/1`, Kokoro et Piper déclarés (licences voix par voix), faux exécutable, aucune injection | `voice.test.ts` |
+| Fiche vocale versionnée : version validée figée (base), voix en service sur choix explicite, même version sur tous les épisodes | `voice.test.ts`, `voice.py`, `migration.test.ts` |
 
 ## Migrations
 | Fichier | Contenu |
@@ -57,15 +59,16 @@
 | `0007_generation_unknown_outcome` | résultat inconnu, nature des coûts imposée, devises, montants à 10 décimales — sans perte |
 | `0008_video_reported_cost` | coût annoncé par le fournisseur sur la tentative — ajouts uniquement |
 | `0009_cancel_refunds` | issue des annulations + journal des remboursements (ajout seul) — ajouts uniquement |
+| `0010_voice_versions` | fiche vocale versionnée et protégée — ajouts uniquement |
 
-Vérifiées : base vide → 0009 ; base en 0006 remplie → 0009 (test) ; copie de la production simulée 0001 → 0009 le 14/12/2026 (empreinte identique, 2ᵉ exécution sans effet, production intacte, copie supprimée).
+Vérifiées : base vide → 0010 ; bases en 0003 et 0006 remplies → 0010 (tests) ; copie de la production simulée 0001 → 0010 le 14/12/2026 (empreinte identique, 2ᵉ exécution sans effet, production intacte, copie supprimée).
 
 ## Tests (dernier passage : 14/12/2026)
-- Backend : **326 / 326** — dont `pixverse` 46 · `cancel-refunds` 12 · `real-providers` 56 · `generations` 43 · `isolation` · `migration` 5
-- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` — 10/10 ✅
+- Backend : **352 / 352** — dont `voice` 26 · `pixverse` 46 · `cancel-refunds` 12 · `real-providers` 56 · `generations` 43 · `isolation` · `migration` 5
+- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` · `voice` — 11/11 ✅
 - Sauvegarde / restauration : ✅ (voir RECOVERY.md)
 - **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle, `drama-credentials` dans son emballage systemd/sudo (testé en direct)
-- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.5 bis (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
+- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.6 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
 
 ## Restant
 - Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
@@ -90,6 +93,7 @@ Vérifiées : base vide → 0009 ; base en 0006 remplie → 0009 (test) ; copie 
 - Moteur : `quota_exhausted` traité comme définitif ; période mensuelle des budgets en UTC ; une seule devise (EUR) ; le travailleur tourne dans le processus du backend (pas de service séparé)
 - Un fournisseur réel sans idempotence ne pourra pas être repris après une réponse perdue : la tentative échoue en « résultat inconnu » (choix volontaire contre la double facturation)
 - Vrais adaptateurs : jamais exécutés contre les vrais services ; taille de sortie Cloudflare (1024²) supposée ; prix Nscale/Hugging Face non publié ; comptes Hugging Face gratuits sans crédit inclus
+- Voix : aucun moteur réel installé ; licence SIWIS (Kokoro ff_siwis, Piper siwis) à confirmer sur le document officiel d'Édimbourg ; modèles de base anglais des voix Piper non vérifiés ; Kokoro n'a qu'une voix française ; vitesse sur ARM inconnue
 - PixVerse : hôte des vidéos non documenté (hypothèse `*.pixverse.ai`) ; doc contradictoire sur l'`Ai-trace-id` (version prudente) ; pas d'annulation chez PixVerse (observation à la place) ; remboursements confirmés uniquement à la main ; débit à la création déduit, pas écrit noir sur blanc ; seul le modèle V6 son coupé est déclaré
 - Budgets : une seule devise par budget, pas de conversion ; un budget par portée/période/nature (pas un par devise)
 - Résolution « exécutée » ou « relancer » : le coût retenu est l'estimation publiée (le fournisseur ne renvoie pas le coût réel)

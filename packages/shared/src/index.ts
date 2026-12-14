@@ -156,6 +156,34 @@ export const voiceSchema = z.object({
   consentNote: optText(1000),
 });
 
+/**
+ * Phase 4.6 — version de voix. Le moteur, le modèle et la voix viennent du CATALOGUE déclaré par le moteur ;
+ * la langue, l'accent et la licence sont recopiés depuis cette déclaration (jamais saisis à la main).
+ * Seuls les réglages que le moteur déclare sont acceptés.
+ */
+export const voiceVersionCreateSchema = z.object({
+  model: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}\/[a-z0-9][a-z0-9._-]{0,80}$/),
+  voiceKey: z.string().trim().min(1).max(128),
+  params: z.object({ speed: z.number().finite().optional(), variation: z.number().finite().optional() }).strict().default({}),
+  note: optText(500),
+  basedOnVersionId: z.string().uuid().optional(),
+}).strict();
+/** Valider une version : `makeCurrent` est OBLIGATOIRE (jamais de remplacement implicite de la voix en service). */
+export const voiceVersionValidateSchema = z.object({ makeCurrent: z.boolean() }).strict();
+export const voiceCurrentSchema = z.object({ versionId: z.string().uuid() }).strict();
+export const voiceSampleSchema = z.object({ assetId: z.string().uuid(), version: z.number().int().min(1).optional() }).strict();
+
+export interface VoiceLicenseInfo {
+  id: string; appliesTo: string; attribution: string | null; source: string; checkedAt: string;
+  status: "verified" | "partial"; warnings: string[];
+}
+export interface VoiceVersionInfo {
+  id: string; version: number; status: "draft" | "validated" | "rejected"; adapterId: string; modelId: string; voiceKey: string;
+  language: string; accent: string | null; params: { speed?: number; variation?: number }; license: VoiceLicenseInfo;
+  sample: { assetId: string; version: number } | null; basedOnVersionId: string | null; note: string | null;
+  validatedAt: string | null; createdAt: string; isCurrent: boolean;
+}
+
 export const seasonCreateSchema = z.object({ number: z.number().int().min(1).max(999), title: optText(200) });
 export const episodeCreateSchema = z.object({ number: z.number().int().min(1).max(9999), title: z.string().trim().min(1).max(200), synopsis: optText(8000) });
 export const episodeCharacterSchema = z.object({ characterId: z.string().uuid(), role: optText(200) });
@@ -301,6 +329,8 @@ export interface ProviderAccountInfo {
 export interface ProviderAdapterInfo {
   id: string; label: string; kinds: GenerationKind[]; simulated: boolean; docsUrl: string | null; verifiedAt: string | null;
   models: number; account: ProviderAccountInfo | null;
+  /** Phase 4.6 : « none » = moteur local (aucune clé, aucun réseau). */
+  auth: "api_key" | "account_and_key" | "none";
   /** Champs d'identifiant à saisir (métadonnées seulement, jamais de valeur). */
   credentialFields: Array<{ name: "apiKey" | "accountId"; label: string; secret: boolean; pattern: string; help: string }>;
   supportsIdempotency: boolean; supportsCancel: boolean;

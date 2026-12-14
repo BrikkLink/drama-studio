@@ -56,6 +56,8 @@ function ProviderCard({ adapter, canSave }: { adapter: ProviderAdapterInfo; canS
   const [note, setNote] = useState<string | null>(null);
   const account = adapter.account;
   const status: ProviderAccountStatus = account?.status ?? "not_configured";
+  // Phase 4.6 : moteur LOCAL (voix) — aucune clé à saisir, aucun appel réseau, aucun coût.
+  const local = adapter.auth === "none";
   const refresh = () => qc.invalidateQueries({ queryKey: ["providers"] });
   const onDone = (r: CheckResponse) => {
     setError(null);
@@ -92,7 +94,9 @@ function ProviderCard({ adapter, canSave }: { adapter: ProviderAdapterInfo; canS
           <h2 className="flex items-center gap-2 text-lg font-semibold"><PlugZap size={20} className="text-brand-2" />{adapter.label}</h2>
           <p className="text-sm text-muted">{adapter.kinds.map((k) => GENERATION_KIND_LABELS[k]).join(" · ")} · {adapter.models} modèle(s)</p>
         </div>
-        <span data-testid="provider-status" className={`shrink-0 rounded-md px-2 py-1 text-xs font-semibold ${STATUS_CLS[status]}`}>{PROVIDER_STATUS_LABELS[status]}</span>
+        {local
+          ? <span data-testid="provider-status" className="shrink-0 rounded-md bg-line px-2 py-1 text-xs font-semibold">Moteur local</span>
+          : <span data-testid="provider-status" className={`shrink-0 rounded-md px-2 py-1 text-xs font-semibold ${STATUS_CLS[status]}`}>{PROVIDER_STATUS_LABELS[status]}</span>}
       </div>
       {adapter.simulated && (
         <p className="flex items-center gap-2 rounded-xl bg-line/60 p-3 text-sm"><FlaskConical size={18} className="shrink-0 text-brand-2" />Simulateur de test : aucune génération réelle, aucun coût, aucun appel externe.</p>
@@ -119,6 +123,10 @@ function ProviderCard({ adapter, canSave }: { adapter: ProviderAdapterInfo; canS
           {adapter.docsUrl && <li><a className="underline" href={adapter.docsUrl} target="_blank" rel="noreferrer">Documentation</a>{adapter.verifiedAt ? ` (vérifiée le ${new Date(adapter.verifiedAt).toLocaleDateString("fr-BE")})` : ""}</li>}
         </ul>
       </details>
+      {local && (
+        <p className="rounded-xl bg-ink p-3 text-sm" data-testid="provider-local">Moteur vocal local : aucune clé, aucun appel réseau, aucun crédit. Les voix, langues, réglages et licences sont dans « Capacités et limites » et dans la fiche vocale des personnages.</p>
+      )}
+      {!local && (<>
       <p className="text-sm">
         {account?.credential
           ? <>Clé enregistrée <span className="font-mono">••••{account.credential.last4}</span> · le {new Date(account.credential.createdAt).toLocaleDateString("fr-BE")}</>
@@ -149,6 +157,7 @@ function ProviderCard({ adapter, canSave }: { adapter: ProviderAdapterInfo; canS
           <ShieldOff size={20} />Révoquer
         </button>
       </div>
+      </>)}
     </section>
   );
 }

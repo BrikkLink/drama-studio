@@ -316,6 +316,9 @@ export class GenerationEngine {
     try {
       return await this.finalizeInner(req, attempt, files, reportedCost, opts);
     } finally {
+      // Phase 4.6 : fichiers produits sur disque par un moteur local (voix) — toujours temporaires, supprimés après import.
+      const dir = this.o.downloadDir ? path.resolve(this.o.downloadDir) + path.sep : null;
+      for (const f of files) if (f.path !== undefined && dir && path.resolve(f.path).startsWith(dir)) await rm(f.path, { force: true }).catch(() => undefined);
       // Fichiers temporaires de téléchargement : supprimés une fois importés (ou refusés). Le contenu validé est dans le stockage.
       if (attempt.remoteJobId) await this.o.providers.registry.get(req.adapterId)?.discardDownload?.(attempt.remoteJobId).catch(() => undefined);
     }

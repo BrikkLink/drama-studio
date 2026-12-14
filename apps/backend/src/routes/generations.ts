@@ -9,11 +9,13 @@ import { z } from "zod";
 import {
   and, assetVersions, budgetOverrides, budgets, costRecords, desc, eq, generationAttempts, generationEvents, generationRequests,
   generationResults, inArray, isNull, promptTemplateVersions, promptTemplates, refundRecords, sql, type Database,
+  characterVoiceVersions, characterVoices,
 } from "@drama/database";
 import {
   budgetCreateSchema, budgetUpdateSchema, generationCreateSchema, generationEstimateSchema, generationRetrySchema, refundDeclareSchema, unknownResolveSchema, GENERATION_STATUSES,
   type CancelState, type CostNature, type CostSummary, type GenerationDetail, type GenerationInfo, type RefundInfo,
 } from "@drama/shared";
+import { checkVoiceParams } from "@drama/providers";
 import type { AppContext } from "../app.js";
 import { currentUser, requireUser } from "../lib/auth.js";
 import { logActivity } from "../lib/activity.js";
@@ -92,6 +94,29 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
       }
       params = { ...params, ...o };
     }
+    // Phase 4.6 — voix : celle du PERSONNAGE, version figée. Par défaut la version en service (validée), la même sur
+    // tous les épisodes ; une version précise (brouillon compris) seulement pour une écoute d'essai. Revérifiée contre
+    // la déclaration ACTUELLE du moteur (voix toujours déclarée, licence connue, réglages pris en charge).
+    let voiceVersionId: string | null = null;
+    if (spec?.kind === "voice" && spec.voice) {
+      if (!input.voice) throw badRequest("voice_required", "Choisis la voix du personnage");
+      const characterId = preview.context.characterId;
+      if (!characterId) throw badRequest("voice_needs_character", "Une voix appartient à un personnage : choisis le personnage");
+      const [voice] = await db.select().from(characterVoices)
+        .where(and(eq(characterVoices.id, input.voice.voiceId), eq(characterVoices.characterId, characterId), isNull(characterVoices.archivedAt))).limit(1);
+      if (!voice) throw notFound("Voix introuvable pour ce personnage");
+      const vid = input.voice.versionId ?? voice.currentVersionId;
+      if (!vid) throw badRequest("voice_not_validated", "Cette voix n'a pas encore de version validée");
+      const [vv] = await db.select().from(characterVoiceVersions).where(and(eq(characterVoiceVersions.id, vid), eq(characterVoiceVersions.voiceId, voice.id))).limit(1);
+      if (!vv) throw notFound("Version de voix introuvable");
+      if (vv.status === "rejected") throw badRequest("voice_version_rejected", "Version de voix rejetée");
+      if (vv.adapterId !== adapterId || vv.modelId !== modelId) throw badRequest("voice_model_mismatch", `Cette voix est réglée pour ${vv.adapterId}/${vv.modelId}`);
+      const checked = checkVoiceParams(spec.voice, { voice_id: vv.voiceKey, language: vv.language, ...(vv.params as Record<string, unknown>) });
+      if (!checked.ok) throw badRequest(checked.code, `Voix plus utilisable telle quelle : ${checked.message}`);
+      params = { ...params, ...checked.params, voice_version_id: vv.id };
+      voiceVersionId = vv.id;
+    } else if (input.voice) throw badRequest("voice_options_not_applicable", "Ce modèle ne produit pas de voix");
+    void voiceVersionId;
     const estimate = adapter.estimate({ modelId, prompt: preview.text, params });
     // Mode « texte » : aucune image de référence n'est envoyée. Mode « image » : il en faut une (validée).
     const allRefs = preview.model ? preview.references.slice(0, preview.model.referencesSent) : [];
@@ -113,6 +138,8 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     const tpls = await db.select({ id: promptTemplates.id, name: promptTemplates.name }).from(promptTemplates).where(inArray(promptTemplates.id, [...new Set(rows.map((r) => r.templateId))]));
     const vers = await db.select({ id: promptTemplateVersions.id, version: promptTemplateVersions.version }).from(promptTemplateVersions).where(inArray(promptTemplateVersions.id, [...new Set(rows.map((r) => r.templateVersionId))]));
     const est = await db.select().from(costRecords).where(and(inArray(costRecords.requestId, ids), eq(costRecords.type, "estimated")));
+    const vIds = [...new Set(rows.map((r) => (r.params as { voice_version_id?: string }).voice_version_id).filter((x): x is string => typeof x === "string"))];
+    const vvs = vIds.length ? await db.select().from(characterVoiceVersions).where(inArray(characterVoiceVersions.id, vIds)) : [];
     return rows.map((r) => {
       const e = est.find((c) => c.requestId === r.id);
       return {
@@ -123,6 +150,10 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
         attemptCount: r.attemptCount, maxAttempts: r.maxAttempts, nextRunAt: r.nextRunAt.toISOString(), deadlineAt: r.deadlineAt.toISOString(),
         cancelRequested: Boolean(r.cancelRequestedAt), lastErrorCode: r.lastErrorCode, lastErrorMessage: r.lastErrorMessage, budgetOverride: r.budgetOverride,
         video: r.kind === "video" ? pickVideo(r.params as Record<string, unknown>) : null,
+        voice: ((vv) => vv ? { voiceId: vv.voiceId, versionId: vv.id, version: vv.version, voiceKey: vv.voiceKey, language: vv.language,
+          // « Essai » si la version n'était pas encore validée au moment de la demande.
+          draft: !vv.validatedAt || vv.validatedAt > r.createdAt } : null)(
+          vvs.find((v) => v.id === (r.params as { voice_version_id?: string }).voice_version_id)),
         referencesSent: Array.isArray(r.referenceAssetVersionIds) ? (r.params as { video_mode?: string }).video_mode === "text" ? 0 : r.referenceAssetVersionIds.length : 0,
         cancelState: (r.cancelState as CancelState | null) ?? null, watchUntil: r.watchUntil?.toISOString() ?? null,
         outcomeUnknown: r.outcomeUnknown, unknownResolution: (r.unknownResolution as GenerationInfo["unknownResolution"]) ?? null, unknownResolvedAt: r.unknownResolvedAt?.toISOString() ?? null,

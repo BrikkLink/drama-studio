@@ -76,3 +76,11 @@ Tests : `generations.test.ts` (moteur, arrêts simulés à 7 points), `restart.t
 - Faux PixVerse, marqueurs ajoutés : `#cut:N` (`#cuts:K`) coupe le téléchargement après N octets, `#changed` change le contenu après une coupure, `#noetag`, `#norange`, `#bigvideo` (64 Mo sans Content-Length). `pv.downloads` liste chaque requête (Range, If-Range, statut, octets envoyés).
 - Fournisseur simulé, marqueurs ajoutés : `[[charge:X]]` (débit annoncé à l'acceptation), `[[nocancel]]` (annulation non confirmée), `[[after_cancel:failed]]`.
 - Tests : `cancel-refunds.test.ts` (12), `pixverse.test.ts` (46), `tests/e2e/video.py` (annulation observée + remboursement, téléphone + PC).
+
+## Phase 4.6 — voix
+- `VOICE_RUNNERS="kokoro=/chemin/absolu,piper=/chemin/absolu"` : vide par défaut (aucun moteur vocal).
+- `VOICE_TIMEOUT_SEC` : 60 par défaut ; doit rester inférieur à `GENERATION_SUBMIT_TIMEOUT_MS`.
+- Faux exécutable : `apps/backend/test/fake-voice-runner.mjs`. Il note chaque requête dans `/tmp/drama-fake-voice/requests.jsonl`. Marqueurs : `#slow`, `#crash`, `#garbage`, `#empty`, `#refuse`, `#noreply`.
+- `tests/e2e/dev-stack.sh` le configure pour Kokoro et Piper (`VOICE_TIMEOUT_SEC=1`).
+- Tests : `voice.test.ts` (26), `tests/e2e/voice.py` (téléphone + PC). Liste de tous les parcours : `tests/e2e/run_all.sh`.
+- **Interdit en 4.6** : télécharger, installer ou exécuter un vrai modèle vocal.

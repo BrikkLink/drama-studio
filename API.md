@@ -159,3 +159,20 @@ Nouveaux champs de génération : `outcomeUnknown`, `unknownResolution`, `unknow
 | POST | `/api/generations/:id/cancel` | annulation avant envoi → `cancelState: "before_submit"` ; sinon le moteur fixe l'issue précise |
 | POST | `/api/generations/:id/resolve-unknown` | accepte aussi une annulée en `remote_unknown` (`not_executed` / `executed` ; `resubmit` → 409 `cancelled_no_resubmit`) |
 Nouveaux champs : génération `cancelState`, `watchUntil` ; coût `id`, `refund` (`status`, `amount`, `source`, `note`, `history`), `net` ; résumé des coûts `refunded`, `refundPending`, `net` ; budgets `refunded`, `refundPending` (`spent` = constaté − remboursements confirmés).
+
+## Phase 4.6 — voix
+| Méthode | Route | Rôle |
+|---|---|---|
+| POST | `/api/characters/:id/voices/:voiceId/versions` | nouvelle version (brouillon). Corps : `{ model, voiceKey, params: { speed?, variation? }, note?, basedOnVersionId? }`. Refus : `voice_unknown`, `voice_license_unknown`, `voice_param_unsupported`, `voice_param_range`, `voice_clone_not_supported` (409), `adapter_unavailable` (409) |
+| POST | `…/versions/:versionId/validate` | `{ makeCurrent: boolean }` **obligatoire** ; la 1re validation met toujours en service ; 409 `voice_version_frozen` |
+| POST | `…/versions/:versionId/reject` | rejeter un brouillon |
+| POST | `/api/characters/:id/voices/:voiceId/current` | `{ versionId }` : mettre en service une autre version validée (409 `voice_version_not_validated`) |
+| POST | `…/versions/:versionId/sample` | `{ assetId, version? }` : échantillon audio (Asset Vault du même compte), brouillon seulement |
+| PATCH | `/api/characters/:id/voices/:itemId` | 409 `voice_locked` sur un champ technique d'une voix validée |
+| POST | `/api/generations` (et `/estimate`) | `voice: { voiceId, versionId? }` obligatoire pour un modèle de voix. Refus : `voice_required`, `voice_needs_character`, `voice_not_validated`, `voice_version_rejected`, `voice_model_mismatch`, `voice_options_not_applicable` |
+
+Nouveaux champs :
+- génération : `voice` (`voiceId`, `versionId`, `version`, `voiceKey`, `language`, `draft`) ;
+- fiche personnage : `voices[].currentVersionId`, `voices[].versions[]` ;
+- fournisseurs : `auth` ;
+- catalogue : `capabilities.voice`.

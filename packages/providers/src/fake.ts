@@ -28,7 +28,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { providerError } from "./errors.js";
 import { simulatedMp4, simulatedPng, simulatedWav } from "./simmedia.js";
 import type {
-  Credential, GenerationInput, GenerationKind, GenerationProvider, HealthStatus, ModelSpec, PollResult, ProviderErrorCode, ResultFile, SubmitResult, VideoResolution,
+  Credential, GenerationInput, GenerationKind, GenerationProvider, HealthStatus, ModelSpec, PollResult, ProviderErrorCode, ResultFile, SubmitResult, VideoResolution, VoiceSpec,
 } from "./types.js";
 
 class SimulatedError extends Error { constructor(public code: ProviderErrorCode) { super(code); } }
@@ -81,6 +81,22 @@ export function resetSimulatedProvider(id: string) { memory.delete(id); }
 const marker = (prompt: string, name: string) => new RegExp(`\\[\\[${name}(?::([^\\]]+))?\\]\\]`).exec(prompt);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// ------------------------------------------------------------------ voix déclarées (phase 4.6)
+
+/** Voix fictives du simulateur : mêmes déclarations que les vrais moteurs (langue, accent, licence, réglages). */
+const SIM_LICENSE = { id: "SIMULATED", appliesTo: "voix fictive de test (aucun enregistrement réel)", attribution: null, source: "simulé", checkedAt: "2026-12-14", status: "verified" as const, warnings: [] };
+export const SIM_VOICE: VoiceSpec = {
+  voices: [
+    { id: "sim-fr-a", label: "Simulée A (française)", language: "fr-FR", accent: null, gender: "female", sampleRateHz: 16000, quality: "simulée", license: SIM_LICENSE },
+    { id: "sim-fr-b", label: "Simulée B (française, accent belge)", language: "fr-BE", accent: "belge", gender: "male", sampleRateHz: 16000, quality: "simulée", license: SIM_LICENSE },
+    { id: "sim-en", label: "Simulée C (anglaise)", language: "en-GB", accent: null, gender: null, sampleRateHz: 16000, quality: "simulée", license: SIM_LICENSE },
+    { id: "sim-nolicense", label: "Simulée sans licence", language: "fr-FR", accent: null, gender: null, sampleRateHz: 16000, quality: "simulée", license: null },
+  ],
+  params: { speed: { min: 0.5, max: 2, step: 0.1, default: 1 } },
+  notExposed: [{ name: "émotions", reason: "non prises en charge par le simulateur" }],
+  maxChars: 2000, outputFormat: "wav",
+};
+
 // ------------------------------------------------------------------ fournisseur
 
 export function createFakeProvider(opts: { id: string; label: string; kinds: GenerationKind[]; stateFile?: string; idempotent?: boolean }): GenerationProvider {
@@ -91,6 +107,7 @@ export function createFakeProvider(opts: { id: string; label: string; kinds: Gen
       inputs: { text: true, imageRefs: kind === "voice" ? 0 : 2, audio: false },
       outputs: { formats: [kind === "image" ? "png" : kind === "video" ? "mp4" : "wav"], aspectRatios: kind === "voice" ? undefined : ["9:16", "16:9", "1:1"] },
       pricing: { currency: "EUR" as const, ...price[kind], source: "simulé" },
+      ...(kind === "voice" ? { voice: SIM_VOICE } : {}),
       ...(kind === "video" ? { video: {
         textToVideo: true, imageToVideo: true, durationsSec: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], defaultDurationSec: 5,
         resolutions: ["360p", "540p", "720p", "1080p"] as VideoResolution[], defaultResolution: "720p" as VideoResolution,

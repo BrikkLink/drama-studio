@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0 — 14/12/2026 — Phase 4.6 : voix (architecture indépendante du moteur, fiche vocale versionnée)
+- **Protocole `drama-voice/1`** : moteur vocal = exécutant local séparé (sans shell, arguments fixes, environnement réduit, délai puis arrêt forcé) + déclaration. Kokoro-82M (premier candidat) et Piper (alternative) **déclarés**, jamais installés ni exécutés ; tests avec un faux exécutable.
+- **Licences vérifiées voix par voix** (`docs/VOICE_ENGINES.md`) ; voix sans licence connue refusée ; voix AGPL signalée ; voix à plusieurs locuteurs non déclarées.
+- **Réglages** proposés seulement s'ils sont documentés : débit (Kokoro, Piper), variation (Piper) ; ni timbre ni émotions. Langue et accent : seulement ceux déclarés.
+- **Fiche vocale versionnée** (migration **0010**, ajouts seuls) :
+  - version validée figée par la base ;
+  - voix en service changée seulement sur choix explicite ;
+  - même version sur tous les épisodes ;
+  - chaque génération garde sa version.
+- Générations de voix par le même moteur de production et le même circuit Asset Vault (WAV importé en flux, fichier temporaire supprimé, coût 0 €).
+- **Changement de comportement signalé** :
+  - une génération par un modèle de voix exige désormais une voix de personnage (`voice_required`) ;
+  - les anciens champs techniques d'une voix validée ne sont plus modifiables.
+- Faisabilité ARM (Oracle Ampere) analysée sur documentation : Piper faisable (roue aarch64) ; Kokoro faisable en Python 3.11/3.12 (torch) ou via ONNX.
+- Interface : versions de voix dans le Character Vault, choix de la voix au lancement, moteurs locaux dans les réglages (S26 + Chrome PC).
+- Tests : backend 352/352 ; navigateur 11/11.
+
 ## 0.9.1 — 14/12/2026 — Clôture 4.5 (« 4.5 bis ») : PixVerse revérifié, téléchargements en flux, annulation précise, remboursements
 - **PixVerse revérifié** : endpoints confirmés ; contradiction officielle sur l'`Ai-trace-id` documentée (version prudente gardée) ; hôte des vidéos non documenté par PixVerse → reste une **hypothèse** (vu seulement dans les exemples Cloudflare) ; aucune annulation documentée ; relevé d'usage sans type « remboursement » documenté.
 - **Téléchargement en flux** vers un fichier temporaire, reprise vérifiée (Range + If-Range + ETag), jamais de mélange, nettoyage ; plus aucune vidéo gardée entière en mémoire.

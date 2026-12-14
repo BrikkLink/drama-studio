@@ -30,6 +30,11 @@ export async function createRuntime(config: AppConfig): Promise<Runtime> {
     real: config.realProviders, endpointOverrides: config.providerEndpointOverrides, timeoutMs: config.PROVIDER_TIMEOUT_MS,
     maxResponseBytes: maxBytesOf(config).image, maxVideoBytes: config.PROVIDER_VIDEO_MAX_MB * 1024 * 1024, downloadDir,
     ...(config.PROVIDER_MIN_POLL_SEC !== undefined ? { minPollIntervalSec: config.PROVIDER_MIN_POLL_SEC } : {}),
+    voiceRunners: Object.fromEntries(config.VOICE_RUNNERS.split(",").filter(Boolean).map((e) => {
+      const [id, command] = e.split("=") as [string, string];
+      return [id, { command }];
+    })),
+    voiceTimeoutMs: config.VOICE_TIMEOUT_SEC * 1000, maxVoiceBytes: maxBytesOf(config).audio,
   });
   return { storage, importer: new AssetImporter(storage, maxBytesOf(config)), providers: { registry, keyring }, downloadDir };
 }

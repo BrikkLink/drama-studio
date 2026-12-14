@@ -31,13 +31,17 @@ async function tables(): Promise<string[]> {
 async function fingerprints(names: string[]) {
   const out: Record<string, { rows: number; md5: string | null }> = {};
   for (const t of names) {
-    const r = await pool.query(`select count(*)::int as rows, md5(string_agg(x::text, '|' order by x::text)) as md5 from "${t}" x`);
+    // character_voices reçoit une colonne en 0010 : on compare ses colonnes D'ORIGINE (la nouvelle est vérifiée à part).
+    const src = t === "character_voices"
+      ? `(select id, character_id, name, provider, provider_voice_id, speed, tone, pronunciation, settings, sample_asset_version_id, is_primary, is_cloned, consent_confirmed, consent_note, archived_at, created_at, updated_at from character_voices)`
+      : `"${t}"`;
+    const r = await pool.query(`select count(*)::int as rows, md5(string_agg(x::text, '|' order by x::text)) as md5 from ${src} x`);
     out[t] = r.rows[0];
   }
   return out;
 }
 
-const NEW_TABLES = ["budget_overrides", "budgets", "cost_records", "generation_attempts", "generation_events", "generation_requests", "generation_results",
+const NEW_TABLES = ["budget_overrides", "budgets", "character_voice_versions", "cost_records", "generation_attempts", "generation_events", "generation_requests", "generation_results",
   "prompt_template_versions", "prompt_templates", "provider_accounts", "provider_credentials", "provider_models", "refund_records"].sort();
 
 describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
@@ -65,6 +69,8 @@ describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
       values ($1, 1, repeat('a', 64), 'blobs/aa/aa/x', 'p.png', 'image/png', 'png', 70)`, [asset]);
     const c = (await pool.query("insert into characters (owner_id, name, identity_prompt) values ($1, 'Yasmine', 'yeux verts') returning id", [u])).rows[0].id;
     await pool.query("insert into character_projects (character_id, project_id) values ($1, $2)", [c, p1]);
+    // Voix saisie avant la phase 4.6 (champs libres, sans version).
+    await pool.query("insert into character_voices (character_id, name, provider, provider_voice_id, speed, tone) values ($1, 'Voix douce', 'ancien', 'v-01', 1.1, 'calme')", [c]);
     await pool.query("insert into environments (owner_id, name, lighting) values ($1, 'Café du coin', 'néons') returning id", [u]);
     const s = (await pool.query("insert into seasons (project_id, number) values ($1, 1) returning id", [p1])).rows[0].id;
     await pool.query("insert into episodes (season_id, number, title) values ($1, 1, 'Pilote')", [s]);
@@ -87,6 +93,11 @@ describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
     const applied = (await pool.query("select count(*)::int as n from drizzle.__drizzle_migrations")).rows[0].n;
     expect(applied).toBe(journal.entries.length);
     expect(applied).toBeGreaterThanOrEqual(6);
+    // 0010 : la voix existante est intacte, sans version ni voix en service, et reste modifiable (aucune version validée).
+    const v = (await pool.query("select id, current_version_id, provider, speed from character_voices")).rows[0];
+    expect(v).toMatchObject({ current_version_id: null, provider: "ancien" });
+    await pool.query("update character_voices set tone = 'posé' where id = $1", [v.id]);
+    await pool.query("update character_voices set tone = 'calme' where id = $1", [v.id]);
   });
 
   it("rejouer les migrations ne change rien (idempotent)", async () => {

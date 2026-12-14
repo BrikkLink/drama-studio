@@ -1,6 +1,6 @@
 # Phase 4.6 — Plan (préparé le 14/12/2026, NON commencé)
 
-Statut : **proposition, en attente de validation explicite de Kuros.** Rien de ce plan n'est implémenté.
+Statut : **réalisée le 14/12/2026**, avec les décisions de Kuros : Kokoro-82M en premier candidat, Piper en alternative, aucun moteur verrouillé ; adaptateurs simulés et faux exécutable uniquement ; aucun modèle téléchargé, installé ni exécuté. Licences et faisabilité ARM : `docs/VOICE_ENGINES.md`.
 
 ## 1. Périmètre prévu
 Suite des connecteurs : **la voix** (texte → voix d'un personnage), avec le même moteur de production, le même

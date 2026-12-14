@@ -71,6 +71,13 @@
       "when": 1797227301899,
       "tag": "0009_cancel_refunds",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797268187562,
+      "tag": "0010_voice_versions",
+      "breakpoints": true
     }
   ]
 }

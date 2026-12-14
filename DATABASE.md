@@ -131,6 +131,22 @@ Vérifiée : base vide → 0008 ; base en 0007 remplie → 0008 (`migration.test
   Déclencheur `refund_records_guard` : coût du même compte et de la même génération, coût réel chiffré, même devise, montant ≤ coût, rien après un état final, pas deux « inconnu » de suite. Déclencheurs d'ajout seul (UPDATE, DELETE, TRUNCATE refusés).
 Vérifiée : base vide → 0009 ; base en 0006 remplie → 0009 (`migration.test.ts`) ; copie de la production simulée 0001 → 0009 le 14/12/2026 (empreinte identique, 2ᵉ exécution sans effet, production intacte, copie supprimée) ; `drizzle-kit generate` : aucune différence.
 
+## Phase 4.6 (migration 0010)
+- `character_voice_versions` (nouvelle) :
+  - colonnes : `voice_id`, `character_id`, `version` (unique par voix), `adapter_id`, `model_id`, `voice_key`, `language` (BCP 47), `accent`, `params` (JSONB), `license` (JSONB, copie de la fiche de la voix), `sample_asset_version_id`, `based_on_version_id`, `status` (draft · validated · rejected), `note`, `validated_at` ;
+  - clés étrangères composées : `(voice_id, character_id)` → `character_voices` ; `(based_on_version_id, voice_id)` → même voix ;
+  - déclencheur `character_voice_versions_guard` : jamais de suppression ; validée ou rejetée = figée ; brouillon = seuls l'état, la note et l'échantillon changent ; TRUNCATE refusé.
+- `character_voices.current_version_id` (NULL pour l'existant) :
+  - clé étrangère composée `(current_version_id, id)` → version de la même voix ;
+  - déclencheur `character_voices_guard` : version en service = version validée, jamais retirée ; anciens champs techniques figés dès qu'une version est validée.
+- Index uniques `(id, character_id)` sur `character_voices` et `(id, voice_id)` sur les versions, créés **avant** les clés étrangères.
+
+Vérifiée :
+- base vide → 0010 ;
+- base en 0003 remplie (avec une voix ancienne) → 0010 : colonnes d'origine identiques, voix toujours modifiable ;
+- copie de la production simulée 0001 → 0010 le 14/12/2026 : empreinte identique, 2ᵉ exécution sans effet, production intacte, copie supprimée ;
+- `drizzle-kit generate` : aucune différence.
+
 ## Tables prévues (phases suivantes)
 shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 

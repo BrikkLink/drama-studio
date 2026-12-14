@@ -35,7 +35,7 @@ export async function providerRoutes(app: FastifyInstance, { db, providers }: Ap
     const adapters: ProviderAdapterInfo[] = [...providers.registry.values()].map(({ manifest: m }) => {
       const acc = accounts.find((a) => a.adapterId === m.id) ?? null;
       return {
-        id: m.id, label: m.label, kinds: m.kinds, simulated: m.simulated, docsUrl: m.docsUrl, verifiedAt: m.verifiedAt,
+        id: m.id, label: m.label, kinds: m.kinds, simulated: m.simulated, docsUrl: m.docsUrl, verifiedAt: m.verifiedAt, auth: m.auth,
         models: m.models.length, credentialFields: m.credentialFields.map((f) => ({ ...f })),
         supportsIdempotency: m.supportsIdempotency, supportsCancel: m.supportsCancel, capabilities: { ...m.capabilities }, limits: { ...m.limits },
         usageTerms: m.usageTerms, notes: [...m.notes],
