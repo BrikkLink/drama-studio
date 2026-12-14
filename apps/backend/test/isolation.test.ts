@@ -29,6 +29,9 @@ const SELF_SCOPED = new Set([
   // (les identifiants glissés dans le corps ou l'adresse sont attaqués dans bodyAttacks).
   "GET /api/generations", "POST /api/generations", "POST /api/generations/estimate",
   "GET /api/budgets", "POST /api/budgets", "GET /api/costs/summary",
+  // Phase 4.8 : catalogue des moteurs (aucune donnée de compte) ; liste et création de tâches limitées au compte
+  // (les identifiants glissés dans le corps sont attaqués dans bodyAttacks).
+  "GET /api/lipsync/engines", "GET /api/lipsync-jobs", "POST /api/lipsync-jobs",
 ]);
 
 /** Une attaque par route protégée : clé = « MÉTHODE motif-de-route ». */
@@ -170,6 +173,20 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "GET /api/shots/:id/recipe": { url: `/api/shots/${a.shot}/recipe` },
     "GET /api/episodes/:id/continuity": { url: `/api/episodes/${a.episode}/continuity` },
     "GET /api/episodes/:id/storyboard": { url: `/api/episodes/${a.episode}/storyboard` },
+    // ---- Lip sync et performance (phase 4.8)
+    "GET /api/shots/:id/performance": { url: `/api/shots/${a.shot}/performance` },
+    "POST /api/beats/:id/lipsync-tracks": { url: `/api/beats/${a.beat}/lipsync-tracks` },
+    "GET /api/lipsync-tracks/:id": { url: `/api/lipsync-tracks/${a.track}` },
+    "POST /api/lipsync-tracks/:id/validate": { url: `/api/lipsync-tracks/${a.track2}/validate` },
+    "POST /api/lipsync-tracks/:id/reject": { url: `/api/lipsync-tracks/${a.track2}/reject` },
+    "POST /api/shots/:id/performances": { url: `/api/shots/${a.shot}/performances`, body: {} },
+    "GET /api/performances/:id": { url: `/api/performances/${a.performance}` },
+    "PATCH /api/performances/:id": { url: `/api/performances/${a.performance}`, body: { directions: { characters: {} } } },
+    "POST /api/performances/:id/validate": { url: `/api/performances/${a.performance}/validate` },
+    "POST /api/performances/:id/reject": { url: `/api/performances/${a.performance}/reject` },
+    "GET /api/lipsync-jobs/:id": { url: `/api/lipsync-jobs/${a.lipJob}` },
+    "POST /api/lipsync-jobs/:id/cancel": { url: `/api/lipsync-jobs/${a.lipJob}/cancel` },
+    "POST /api/lipsync-jobs/:id/resolve-unknown": { url: `/api/lipsync-jobs/${a.lipJob}/resolve-unknown`, body: { decision: "not_executed" } },
   };
 }
 
@@ -245,6 +262,11 @@ function bodyAttacks(): Array<{ name: string; method: string; url: string; body:
     { name: "version basée sur une version de A", method: "POST", url: `/api/art-directions/${b.artDirection}/versions`, body: { styleFamily: "anime", stylePrompt: "x", basedOnVersionId: a.adVersion } },
     { name: "retirer une référence de style de A via sa bible", method: "POST", url: `/api/art-directions/${b.artDirection}/versions/${b.adVersion}/references/${a.adRef}/remove`, body: {} },
     { name: "aperçu avec le plan de A", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { shotId: a.shot } },
+    { name: "tâche de lip sync sur la piste de A", method: "POST", url: "/api/lipsync-jobs", body: { trackId: a.track, engine: "simulated-lipsync", idempotencyKey: "attaque-lip-01" } },
+    { name: "tâches de lip sync du plan de A", method: "GET", url: `/api/lipsync-jobs?shotId=${a.shot}`, body: undefined },
+    { name: "audio de A sur sa propre réplique", method: "PATCH", url: `/api/beats/${b.beat}`, body: { line: { audio: { assetId: a.audio } } } },
+    { name: "sa réplique continue une réplique de A", method: "PATCH", url: `/api/beats/${b.beat}`, body: { line: { continuesFromBeatId: a.beat } } },
+    { name: "direction de jeu pour le personnage de A", method: "POST", url: `/api/shots/${b.shot}/performances`, body: { directions: { characters: { [a.character]: { posture: "x" } } } } },
     { name: "génération depuis le plan de A", method: "POST", url: "/api/generations", body: { templateId: b.genPrompt, model: "simulated-image/image-free", shotId: a.shot, idempotencyKey: "attaque-0006" } },
   ];
 }
@@ -268,6 +290,8 @@ async function snapshotA() {
     artDirections: await get(`/api/projects/${a.project}/art-directions`),
     shot: await get(`/api/shots/${a.shot}`),
     shotRevisions: await get(`/api/shots/${a.shot}/revisions`),
+    performance: await get(`/api/shots/${a.shot}/performance`),
+    lipJob: await get(`/api/lipsync-jobs/${a.lipJob}`),
   });
 }
 
@@ -327,6 +351,12 @@ beforeAll(async () => {
     store.shot = (await call(cookie, "POST", `/api/scenes/${store.scene}/shots`, { title: `Plan ${who}` })).json().shot.id;
     await call(cookie, "POST", `/api/shots/${store.shot}/characters`, { characterId: store.character });
     store.beat = (await call(cookie, "POST", `/api/shots/${store.shot}/beats`, { kind: "line", characterId: store.character, line: { text: `Réplique de ${who}` } })).json().beatId;
+    // Phase 4.8 : piste labiale validée, performance, tâche de lip sync simulée.
+    store.track = (await call(cookie, "POST", `/api/beats/${store.beat}/lipsync-tracks`)).json().track.id;
+    await call(cookie, "POST", `/api/lipsync-tracks/${store.track}/validate`);
+    store.track2 = (await call(cookie, "POST", `/api/beats/${store.beat}/lipsync-tracks`)).json().track.id;
+    store.performance = (await call(cookie, "POST", `/api/shots/${store.shot}/performances`, {})).json().performance.id;
+    store.lipJob = (await call(cookie, "POST", "/api/lipsync-jobs", { trackId: store.track, engine: "simulated-lipsync", idempotencyKey: `lip-${who}-000001` })).json().job.id;
   }
   // Passkey de A, insérée directement (la création réelle exige un authentificateur, testée en E2E).
   a.passkey = "cGFzc2tleS1kZS1h";

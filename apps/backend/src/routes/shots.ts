@@ -23,7 +23,7 @@ import type { AppContext } from "../app.js";
 import { currentUser, requireUser } from "../lib/auth.js";
 import { logActivity } from "../lib/activity.js";
 import { HttpError, badRequest, notFound } from "../lib/errors.js";
-import { ownedCharacter, ownedEpisode, ownedScene, ownedShot } from "../lib/ownership.js";
+import { ownedCharacter, ownedEpisode, ownedScene, ownedShot, resolveAssetVersion } from "../lib/ownership.js";
 import {
   artDirectionInfos, beatText, canonical, continuityWarnings, loadShots, recipeStages, recordRevision, resolveBible, sha256,
   shotValues, stageModels, type Tx,
@@ -302,6 +302,35 @@ export async function shotRoutes(app: FastifyInstance, { db }: AppContext) {
 
   // ---------------------------------------------------------------- temps de jeu et répliques
 
+  /**
+   * Phase 4.8 — champs d'interprétation et de synchronisation d'une réplique.
+   *  - audio : fichier AUDIO de l'Asset Vault du même compte ; sa durée lue techniquement devient la durée MESURÉE
+   *    (sans durée lisible → refus, jamais une durée inventée) ;
+   *  - continuesFromBeatId : la réplique continue celle d'un AUTRE plan du même épisode, même personnage.
+   */
+  type LineIn = { audio?: { assetId: string; version?: number } | null; continuesFromBeatId?: string | null; [k: string]: unknown };
+  async function lineExtras(userId: string, shotId: string, episodeId: string, characterId: string, l: LineIn) {
+    const { audio, continuesFromBeatId, ...rest } = l;
+    const out: Record<string, unknown> = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+    if (audio === null) Object.assign(out, { audioAssetVersionId: null, measuredDurationMs: null });
+    else if (audio) {
+      const av = await resolveAssetVersion(db, userId, audio.assetId, "audio", audio.version);
+      if (!av.durationMs || av.durationMs < 100) throw new HttpError(422, "audio_unreadable", "Durée de ce fichier audio illisible : il ne peut pas servir de référence de synchronisation");
+      if (av.durationMs > 120000) throw badRequest("audio_too_long", "Fichier audio trop long pour une réplique (2 min maximum)");
+      Object.assign(out, { audioAssetVersionId: av.id, measuredDurationMs: av.durationMs });
+    }
+    if (continuesFromBeatId === null) out.continuesFromBeatId = null;
+    else if (continuesFromBeatId) {
+      const [src] = await db.select({ l: dialogueLines, episodeId: shots.episodeId }).from(dialogueLines).innerJoin(shots, eq(shots.id, dialogueLines.shotId))
+        .where(eq(dialogueLines.beatId, continuesFromBeatId)).limit(1);
+      if (!src || src.episodeId !== episodeId) throw badRequest("continuation_not_found", "Réplique d'origine introuvable dans cet épisode");
+      if (src.l.shotId === shotId) throw badRequest("continuation_same_shot", "La suite d'une réplique se place dans un AUTRE plan");
+      if (src.l.characterId !== characterId) throw badRequest("continuation_other_character", "La suite d'une réplique est dite par le même personnage");
+      out.continuesFromBeatId = continuesFromBeatId;
+    }
+    return out;
+  }
+
   /** Règles d'un temps de jeu (le reste est garanti par la base) : personnages DU PLAN, expression DU personnage. */
   async function checkBeat(shotId: string, b: { kind: BeatKind; characterId?: string | null; targetCharacterId?: string | null; expressionId?: string | null; description?: string | null }) {
     const noChar = BEAT_KINDS_WITHOUT_CHARACTER.includes(b.kind);
@@ -321,6 +350,7 @@ export async function shotRoutes(app: FastifyInstance, { db }: AppContext) {
     const { scene } = await editable(user.id, id);
     await checkBeat(id, input);
     const voiceVersionId = line && input.characterId ? await currentVoiceVersion(input.characterId) : null;
+    const extras = line && input.characterId ? await lineExtras(user.id, id, scene.episodeId, input.characterId, line) : {};
     const beatId = await db.transaction(async (tx) => {
       await tx.execute(sql`select 1 from shots where id = ${id} for update`);
       let position: number;
@@ -342,7 +372,8 @@ export async function shotRoutes(app: FastifyInstance, { db }: AppContext) {
         await tx.insert(dialogueLines).values({
           beatId: b!.id, shotId: id, characterId: input.characterId!, text: line.text, delivery: line.delivery ?? null,
           pronunciation: line.pronunciation ?? null, language: line.language ?? null, lipSync: line.lipSync ?? "on_screen", voiceVersionId,
-        });
+          ...extras,
+        } as typeof dialogueLines.$inferInsert);
       }
       await recordRevision(tx, id, line ? "réplique ajoutée" : "temps de jeu ajouté");
       return b!.id;
@@ -377,12 +408,14 @@ export async function shotRoutes(app: FastifyInstance, { db }: AppContext) {
     if (existingLine && merged.characterId !== existingLine.characterId) throw badRequest("line_character_change", "Une réplique ne change pas de personnage : supprime-la et réécris-la");
     if (merged.kind === "line" && !existingLine && !line?.text) throw badRequest("line_text_required", "Une réplique demande un texte");
     const refreshedVoice = line?.refreshVoice && merged.characterId ? await currentVoiceVersion(merged.characterId) : undefined;
+    const { refreshVoice: _rv, ...lineIn } = line ?? {};
+    const extras = line && merged.characterId ? await lineExtras(user.id, beat.shotId, scene.episodeId, merged.characterId, lineIn) : {};
     await db.transaction(async (tx) => {
       const set = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
       if (Object.keys(set).length) await tx.update(shotBeats).set(set).where(eq(shotBeats.id, id));
       if (line) {
         const { refreshVoice: _r, ...lf } = line;
-        const lset = Object.fromEntries(Object.entries(lf).filter(([, v]) => v !== undefined));
+        const lset: Record<string, unknown> = { ...extras };
         if (existingLine) {
           if (refreshedVoice !== undefined) Object.assign(lset, { voiceVersionId: refreshedVoice });
           if (Object.keys(lset).length) await tx.update(dialogueLines).set(lset).where(eq(dialogueLines.beatId, id));
@@ -390,8 +423,8 @@ export async function shotRoutes(app: FastifyInstance, { db }: AppContext) {
           await tx.insert(dialogueLines).values({
             beatId: id, shotId: beat.shotId, characterId: merged.characterId!, text: lf.text!, delivery: lf.delivery ?? null,
             pronunciation: lf.pronunciation ?? null, language: lf.language ?? null, lipSync: lf.lipSync ?? "on_screen",
-            voiceVersionId: await currentVoiceVersion(merged.characterId!),
-          });
+            voiceVersionId: await currentVoiceVersion(merged.characterId!), ...extras,
+          } as typeof dialogueLines.$inferInsert);
         }
       }
       await recordRevision(tx, beat.shotId, refreshedVoice !== undefined ? "voix de la réplique remplacée par la voix en service" : "temps de jeu modifié");

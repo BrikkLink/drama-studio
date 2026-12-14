@@ -225,3 +225,12 @@ Les moteurs IA ne sont que des exécutants. La cohérence vit dans le studio, ve
 
 ### Recette et préparation des phases suivantes
 `GET /api/shots/:id/recipe` : bible appliquée, minutage, prompts image clé / animation, répliques avec voix, et **étapes** avec dépendances : image clé → animation ; voix par réplique ; lip sync par réplique à l'image (4.8) ; jeu facial et corporel (4.8) ; assemblage (4.9). Les étapes sans moteur sont déclarées vides, jamais simulées comme faites. Empreinte SHA-256 de la recette (déterministe).
+
+## Phase 4.8 — lip sync et performance de personnage
+- Détails : [docs/LIP_SYNC.md](docs/LIP_SYNC.md), [docs/CHARACTER_PERFORMANCE.md](docs/CHARACTER_PERFORMANCE.md), [docs/LIP_SYNC_PROVIDERS.md](docs/LIP_SYNC_PROVIDERS.md).
+- Calculs **partagés et déterministes** dans `@drama/shared` (`buildLipTrack`, `buildPerformance`, `performanceAt`) : mêmes résultats côté serveur et écran.
+- Le lip sync de cette phase produit des **données** (piste, rapport), jamais une vidéo. L'aperçu est un schéma explicitement libellé.
+- `LipSyncProvider` (`@drama/providers`) : manifeste avec canaux réellement pilotables, licences code / poids séparées, matériel, réseau, faits et hypothèses. Seul le moteur simulé est enregistrable ; les candidats sont un catalogue.
+- `LipSyncEngine` (`apps/backend/src/lib/lipsync-engine.ts`) : mêmes garanties que le moteur 4.3, exécuté dans la même boucle (`companions`), file `lipsync_jobs` séparée.
+- Versions figées par la base : piste validée, performance verrouillée, historique des tâches en ajout seul.
+

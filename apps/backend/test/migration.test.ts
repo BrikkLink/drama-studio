@@ -44,7 +44,9 @@ async function fingerprints(names: string[]) {
 const NEW_TABLES = ["budget_overrides", "budgets", "character_voice_versions", "cost_records", "generation_attempts", "generation_events", "generation_requests", "generation_results",
   "prompt_template_versions", "prompt_templates", "provider_accounts", "provider_credentials", "provider_models", "refund_records",
   // 0011 (phase 4.7) : mise en scène.
-  "art_directions", "art_direction_versions", "art_direction_references", "shots", "shot_characters", "shot_beats", "dialogue_lines", "shot_revisions"].sort();
+  "art_directions", "art_direction_versions", "art_direction_references", "shots", "shot_characters", "shot_beats", "dialogue_lines", "shot_revisions",
+  // 0012 (phase 4.8) : lip sync et performance.
+  "lipsync_tracks", "shot_performances", "lipsync_jobs", "lipsync_job_events"].sort();
 
 describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
   let before: Awaited<ReturnType<typeof fingerprints>>;
@@ -195,5 +197,55 @@ describe("migrations 0007 à 0009 sur une base en 0006 REMPLIE de générations 
     await pool.query(`insert into cost_records (owner_id, request_id, adapter_id, model_id, type, nature, amount, currency, source) values ($1, $2, 'c', 'm', 'estimated', 'simulated', 0.0006336, 'USD', 'published')`, [u, r2]);
     expect((await pool.query("select amount::text from cost_records where request_id = $1", [r2])).rows[0].amount).toBe("0.0006336000");
     await expect(pool.query("update generation_requests set unknown_resolution = 'executed' where id = $1", [r2])).rejects.toMatchObject({ code: "23514" });
+  });
+});
+
+describe("migration 0012 sur une base en 0011 REMPLIE de plans et de répliques", () => {
+  it("plans et répliques existants intacts ; nouvelles colonnes à leurs valeurs neutres ; nouvelles tables vides et protégées", async () => {
+    await pool.query("drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;");
+    const dir = await mkdtemp(path.join(tmpdir(), "drama-mig12-"));
+    tmpDirs.push(dir);
+    await cp(MIGRATIONS, dir, { recursive: true });
+    const journal = JSON.parse(await readFile(path.join(dir, "meta/_journal.json"), "utf8"));
+    journal.entries = journal.entries.filter((e: { idx: number }) => e.idx <= 11);
+    await writeFile(path.join(dir, "meta/_journal.json"), JSON.stringify(journal));
+    await runMigrations(DB_URL, dir);
+    expect((await tables())).not.toContain("lipsync_tracks");
+
+    // Données 4.7 réalistes : un plan avec deux personnages, une réplique, une réaction.
+    const u = (await pool.query("insert into users (email, display_name, password_hash) values ('m12@example.com', 'M', 'x') returning id")).rows[0].id;
+    const p = (await pool.query("insert into projects (owner_id, name) values ($1, 'Série') returning id", [u])).rows[0].id;
+    const c1 = (await pool.query("insert into characters (owner_id, name) values ($1, 'Yasmine') returning id", [u])).rows[0].id;
+    const c2 = (await pool.query("insert into characters (owner_id, name) values ($1, 'Karim') returning id", [u])).rows[0].id;
+    const se = (await pool.query("insert into seasons (project_id, number) values ($1, 1) returning id", [p])).rows[0].id;
+    const ep = (await pool.query("insert into episodes (season_id, number, title) values ($1, 1, 'Pilote') returning id", [se])).rows[0].id;
+    const sq = (await pool.query("insert into sequences (episode_id, position, title) values ($1, 1, 'S1') returning id", [ep])).rows[0].id;
+    const sc = (await pool.query("insert into scenes (sequence_id, episode_id, position, title) values ($1, $2, 1, 'Café') returning id", [sq, ep])).rows[0].id;
+    const sh = (await pool.query("insert into shots (scene_id, episode_id, position, title) values ($1, $2, 1, 'Plan 1') returning id", [sc, ep])).rows[0].id;
+    await pool.query("insert into character_projects (character_id, project_id) values ($1, $3), ($2, $3)", [c1, c2, p]);
+    await pool.query("insert into episode_characters (episode_id, character_id) values ($1, $2), ($1, $3)", [ep, c1, c2]);
+    await pool.query("insert into scene_characters (scene_id, episode_id, character_id) values ($1, $2, $3), ($1, $2, $4)", [sc, ep, c1, c2]);
+    await pool.query("insert into shot_characters (shot_id, scene_id, character_id) values ($1, $2, $3), ($1, $2, $4)", [sh, sc, c1, c2]);
+    const b1 = (await pool.query("insert into shot_beats (shot_id, position, kind, character_id) values ($1, 1, 'line', $2) returning id", [sh, c1])).rows[0].id;
+    await pool.query("insert into shot_beats (shot_id, position, kind, character_id, description) values ($1, 2, 'reaction', $2, 'sourit')", [sh, c2]);
+    await pool.query("insert into dialogue_lines (beat_id, shot_id, character_id, text, measured_duration_ms) values ($1, $2, $3, 'Tu es en retard.', 1500)", [b1, sh, c1]);
+    const names = ["shots", "shot_beats", "shot_characters"];
+    const before = await fingerprints(names);
+    const cols = "beat_id, shot_id, character_id, text, delivery, pronunciation, language, voice_version_id, lip_sync, measured_duration_ms, created_at, updated_at";
+    const linesBefore = (await pool.query(`select md5(string_agg(x::text, '|')) as m from (select ${cols} from dialogue_lines order by beat_id) x`)).rows[0].m;
+
+    await runMigrations(DB_URL);
+    expect(await fingerprints(names)).toEqual(before);
+    expect((await pool.query(`select md5(string_agg(x::text, '|')) as m from (select ${cols} from dialogue_lines order by beat_id) x`)).rows[0].m).toBe(linesBefore);
+    expect((await pool.query("select audio_asset_version_id, rate, articulation, pause_before_ms, pause_after_ms, sync_offset_ms, emotion, continues_from_beat_id from dialogue_lines")).rows)
+      .toEqual([{ audio_asset_version_id: null, rate: 1, articulation: 1, pause_before_ms: 0, pause_after_ms: 0, sync_offset_ms: 0, emotion: null, continues_from_beat_id: null }]);
+    for (const t of ["lipsync_tracks", "shot_performances", "lipsync_jobs", "lipsync_job_events"]) {
+      expect((await pool.query(`select count(*)::int as n from ${t}`)).rows[0].n, t).toBe(0);
+    }
+    // La réplique existante reste modifiable ; les nouvelles contraintes s'appliquent.
+    await pool.query("update dialogue_lines set rate = 1.2, pause_before_ms = 300 where beat_id = $1", [b1]);
+    await expect(pool.query("update dialogue_lines set rate = 5 where beat_id = $1", [b1])).rejects.toMatchObject({ code: "23514" });
+    // Les tables d'historique refusent TRUNCATE.
+    await expect(pool.query("truncate lipsync_job_events")).rejects.toBeTruthy();
   });
 });

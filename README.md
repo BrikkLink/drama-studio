@@ -3,7 +3,7 @@
 Studio personnel de production audiovisuelle assistée par IA (mini-séries, films courts, contenus verticaux).
 100 % cloud, piloté depuis un smartphone (PWA installable).
 
-**Statut : Phase 4.7 — mise en scène (bible artistique multi-styles, plans, jeu des personnages, répliques à voix figée, continuité, recette à blanc, export JSON), tout simulé ; en attente de validation avant la 4.8.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Statut : Phase 4.8 — lip sync et performance de personnage (pistes labiales, visèmes, jeu du visage et du corps, versions verrouillables, moteur de lip sync simulé), tout simulé ; en attente de validation avant la 4.9.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Ce qui fonctionne aujourd'hui
 - Compte administrateur (le 1er inscrit), connexion par session sécurisée
@@ -20,6 +20,7 @@ Studio personnel de production audiovisuelle assistée par IA (mini-séries, fil
 - Annulation suivie jusqu'au bout (même chez un fournisseur qui ne sait pas annuler) et remboursements comptés seulement une fois confirmés
 - Fiche vocale versionnée : chaque personnage garde la même voix sur tous les épisodes ; licences de chaque voix affichées
 - Mise en scène : bible artistique de chaque série (plusieurs styles possibles), plans avec caméra et durée, jeu pas à pas (actions, regards, réactions, gestes, expressions, répliques), continuité contrôlée, plans verrouillables, export JSON du storyboard
+- Performance des personnages : répliques avec audio (durée mesurée), pistes labiales (visèmes), regard, clignements, gestes, interruptions, contrôles de cohérence, aperçu schématique, versions verrouillables ; lip sync **simulé** (aucune vidéo, aucun moteur réel)
 - Une seule application responsive : téléphone (S26) et Chrome sur PC
 - Dashboard avec chiffres réels uniquement
 
@@ -32,4 +33,5 @@ Voir [DEVELOPMENT.md](DEVELOPMENT.md).
 - [API.md](API.md) — routes
 - [CHANGELOG.md](CHANGELOG.md)
 - [docs/RECOVERY.md](docs/RECOVERY.md) — sauvegardes, restauration, clés maîtresses
+- [docs/LIP_SYNC.md](docs/LIP_SYNC.md) · [docs/CHARACTER_PERFORMANCE.md](docs/CHARACTER_PERFORMANCE.md) · [docs/LIP_SYNC_PROVIDERS.md](docs/LIP_SYNC_PROVIDERS.md) · [docs/PHASE_4_8_REPORT.md](docs/PHASE_4_8_REPORT.md)
 - [docs/ROADMAP_PRODUCTION.md](docs/ROADMAP_PRODUCTION.md) — feuille de route de production audiovisuelle

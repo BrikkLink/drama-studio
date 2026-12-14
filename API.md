@@ -205,3 +205,27 @@ Autres changements :
 - Prompt Factory et générations : `shotId` dans le contexte ; variables `shot.*` et `series.*` ; `context.shotId` dans l'aperçu ; `GET /api/generations?shotId=`.
 - Scènes : 409 `in_shots` (retrait d'un personnage présent dans un plan), 409 `shots_use_angles` (changement de décor).
 - Garde-fous de la base → 409 avec leur nom (`shots_locked_frozen`, `art_direction_versions_frozen`, `dialogue_lines_voice_validated`…).
+
+## Phase 4.8 — lip sync et performance
+Toutes les routes exigent une session ; toute ressource d'un autre compte répond 404.
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/api/shots/:id/performance` | vue d'ensemble : plan, performance calculée en direct, pistes, versions, tâches, moteurs |
+| GET | `/api/lipsync/engines` | moteurs disponibles (simulé) + candidats étudiés (non activables) |
+| POST | `/api/beats/:id/lipsync-tracks` | calcule une nouvelle version de piste labiale (201) |
+| GET | `/api/lipsync-tracks/:id` | piste (avec `stale`) |
+| POST | `/api/lipsync-tracks/:id/validate` | fige la piste — 409 `track_stale`, `lipsync_tracks_frozen` |
+| POST | `/api/lipsync-tracks/:id/reject` | rejette un brouillon |
+| POST | `/api/shots/:id/performances` | nouvelle version `{ directions, note? }` (201) — 400 `not_in_shot` |
+| GET / PATCH | `/api/performances/:id` | lire / modifier les directions d'un brouillon (recalcul) — 409 `shot_performances_frozen` |
+| POST | `/api/performances/:id/validate` | verrouille — 409 `performance_stale`, `performance_has_errors`, `tracks_not_validated` |
+| POST | `/api/performances/:id/reject` | rejette un brouillon |
+| POST | `/api/lipsync-jobs` | `{ trackId, engine, idempotencyKey, simulate? }` — 409 `engine_unavailable`, `track_not_validated`, `track_stale`, `not_lip_synced`, `idempotency_conflict` ; 400 `simulate_not_allowed`, `too_long_for_engine` ; rejouer la même clé → 200 `replay` |
+| GET | `/api/lipsync-jobs?shotId=` | tâches du compte (404 si le plan n'est pas au compte) |
+| GET | `/api/lipsync-jobs/:id` | tâche + historique |
+| POST | `/api/lipsync-jobs/:id/cancel` | annulation (409 `job_finished`) |
+| POST | `/api/lipsync-jobs/:id/resolve-unknown` | `{ decision: not_executed | executed | resubmit, acknowledgeDuplicateRisk }` (409 `not_unknown`) |
+
+`PATCH /api/beats/:id` et `POST /api/shots/:id/beats` acceptent en plus dans `line` : `rate`, `articulation`, `pauseBeforeMs`, `pauseAfterMs`, `syncOffsetMs`, `emotion`, `continuesFromBeatId`, `audio: { assetId, version? } | null` — refus `audio_unreadable`, `audio_too_long`, `continuation_not_found`, `continuation_same_shot`, `continuation_other_character`.
+

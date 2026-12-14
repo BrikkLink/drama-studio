@@ -68,6 +68,11 @@ export interface EngineOptions {
   tickMs?: number;
   /** Dossier des téléchargements de vidéos en cours (nettoyé au démarrage des fichiers abandonnés). */
   downloadDir?: string;
+  /**
+   * Phase 4.8 — autres files traitées dans la MÊME boucle de travailleur (ex. tâches de lip sync) : une étape de
+   * chacune à chaque tour, mêmes baux, même arrêt propre.
+   */
+  companions?: Array<{ step(): Promise<boolean> }>;
   /** Tests uniquement : lève SimulatedCrash au point choisi (simule la mort du processus). */
   fault?: (point: FaultPoint, request: RequestRow) => void | Promise<void>;
   log?: { info: (o: object, m: string) => void; warn: (o: object, m: string) => void; error: (o: object, m: string) => void };
@@ -100,6 +105,11 @@ export class GenerationEngine {
         let worked = false;
         try { worked = await this.step(); } catch (e) {
           this.o.log?.error({ code: (e as { code?: string }).code, worker: this.workerId }, "Moteur : erreur inattendue (la demande sera reprise)");
+        }
+        for (const c of this.o.companions ?? []) {
+          try { worked = (await c.step()) || worked; } catch (e) {
+            this.o.log?.error({ code: (e as { code?: string }).code, worker: this.workerId }, "Moteur : erreur inattendue d'une file associée (la tâche sera reprise)");
+          }
         }
         if (!worked && this.running) await new Promise<void>((r) => { this.wake = r; setTimeout(r, this.o.tickMs ?? 1000); });
       }

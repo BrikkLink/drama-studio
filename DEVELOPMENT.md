@@ -89,3 +89,9 @@ Tests : `generations.test.ts` (moteur, arrêts simulés à 7 points), `restart.t
 ## Phase 4.7 — mise en scène
 - Tests : `apps/backend/test/staging.test.ts` (31), `tests/e2e/storyboard.py` (téléphone + PC, téléchargement de l'export JSON vérifié).
 - Aucun modèle, aucun réseau : la recette est calculée à blanc ; la seule génération du test passe par l'adaptateur simulé.
+
+## Phase 4.8 — lip sync et performance
+- Tests : `apps/backend/test/lipsync.test.ts` (31) ; `tests/e2e/performance.py` (téléphone + PC, import d'un vrai WAV, tâches simulées, aucune requête hors serveur local).
+- Banc e2e : `E2E_FAST_RETRY=1 bash tests/e2e/dev-stack.sh` règle `GENERATION_BACKOFF_MS=1500,3000` et `GENERATION_POLL_MS=500` (utilisé seulement par `performance`).
+- Aucun modèle, aucun réseau, aucun processus externe : le moteur de lip sync est simulé.
+

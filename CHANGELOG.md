@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.12.0 — 14/12/2026 — Phase 4.8 : lip sync et performance de personnage (tout simulé)
+- **Répliques enrichies** : fichier audio de l'Asset Vault (durée **mesurée**), rythme, articulation, pauses avant / après, décalage son / image, émotion, continuation d'une réplique coupée par un changement de plan.
+- **Pistes labiales versionnées** (`drama-lipsync/1`) : phonèmes (règles du français), syllabes, mots, 15 visèmes MPEG-4, pauses, images clés de bouche ; durée estimée / mesurée distinguée ; validée = figée par la base ; obsolète si la réplique change.
+- **Performance de personnage** (`drama-performance/1`) : visage, corps, interprétation ; regard d'écoute, clignements, interruptions ; éléments « paramètre » séparés des « instructions artistiques » ; contrôles de cohérence (identité non validée, risque de déformation, hors tolérance EBU R37, audio plus long que le plan…) ; versions, **verrouillage**.
+- **Interface `LipSyncProvider`** + moteur **simulé** (rapport de données, jamais de vidéo) ; file `lipsync_jobs` avec les garanties du moteur 4.3 (baux, reprise, idempotence, résultat inconnu, annulation, historique écrit par la base).
+- **Éditeur de performance** `/shots/:id/performance` (téléphone + PC) : aperçu schématique, timeline par personnage, visèmes, réglages, directions, versions, tâches simulées.
+- **Étude des moteurs** (`docs/LIP_SYNC_PROVIDERS.md`) : sync., PixVerse, Kling, LatentSync, MuseTalk, LivePortrait candidats ; **Wav2Lip exclu** (usage commercial interdit). Aucun installé ni appelé.
+- Migration **0012** (ajouts seuls).
+- **Changements de comportement signalés** :
+  - la boucle du travailleur fait aussi avancer la file de lip sync (`companions`) ;
+  - le minutage d'une réplique tient compte du rythme et des pauses (sans réglage : identique à avant) ;
+  - nouveaux 409 lisibles des garde-fous (`lipsync_tracks_frozen`, `shot_performances_frozen`, `lipsync_jobs_transition`) ;
+  - une réplique refuse un audio qui n'est pas de type audio, illisible (< 100 ms) ou trop long (> 120 s), et une continuation invalide (autre personnage, même plan, introuvable) ;
+  - les interruptions suivent l'ordre réel des débuts de parole ;
+  - `GET /api/lipsync-jobs?shotId=` répond 404 pour un plan d'un autre compte ;
+  - banc e2e : option `E2E_FAST_RETRY` (délais courts) utilisée seulement par le parcours `performance`.
+
 ## 0.11.0 — 14/12/2026 — Phase 4.7 : mise en scène (tout simulé)
 - **Bible artistique de série** (multi-styles) : plusieurs bibles par projet, une principale ; versions validées figées par la base ; mise en service explicite ; références de style (Asset Vault, aucune copie). Préréglages modifiables : 3D toon cinématographique (référence de la première série), 2.5D stylisée, 2D, réaliste. Rien n'est validé sans toi.
 - **Plans** sous les scènes : valeur de plan, hauteur et mouvement de caméra, angle du décor, objectif, durée, transition d'entrée, moment / météo, statut, révision ; continuité **héritée** du plan précédent ; duplication ; ordre.

@@ -85,6 +85,13 @@
       "when": 1797269903320,
       "tag": "0011_shots_art_direction",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797272462947,
+      "tag": "0012_lipsync_performance",
+      "breakpoints": true
     }
   ]
 }

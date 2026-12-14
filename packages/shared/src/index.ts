@@ -347,3 +347,5 @@ export interface ProviderModelInfo {
 export * from "./prompts.js";
 export * from "./generations.js";
 export * from "./staging.js";
+export * from "./lipsync.js";
+export * from "./performance.js";

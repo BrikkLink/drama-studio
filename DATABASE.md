@@ -162,6 +162,17 @@ Vérifiée :
 
 Vérifiée : base vide → 0011 ; bases en 0003 et 0006 remplies → 0011 ; copie de la production simulée 0001 → 0011 le 14/12/2026 (empreinte identique, 2ᵉ exécution sans effet, production intacte, copie supprimée) ; `drizzle-kit generate` : aucune différence.
 
+## Phase 4.8 (migration 0012)
+- Nouveau type : `lipsync_job_status` (pending, preparing, running, completed, failed, canceled). Pistes et performances réutilisent les statuts existants (draft / validated / rejected).
+- `dialogue_lines` + `audio_asset_version_id` (→ `asset_versions`), `rate` (0,5–2, défaut 1), `articulation` (0,3–1,5, défaut 1), `pause_before_ms` / `pause_after_ms` (0–5000, défaut 0), `sync_offset_ms` (−500–500, défaut 0), `emotion`, `continues_from_beat_id` ; index unique `(beat_id, character_id)` ; contrainte `dialogue_lines_perf`. Clé `(continues_from_beat_id, character_id)` → `dialogue_lines` (même personnage), `ON DELETE SET NULL (continues_from_beat_id)`.
+- `lipsync_tracks` : réplique (`(beat_id, character_id)` → `dialogue_lines`, `ON DELETE SET NULL (beat_id)`), plan, personnage, version, voix et audio figés, durée + source, générateur, empreinte des entrées, données JSON, statut. Déclencheur : jamais supprimée, contenu jamais modifié, figée hors brouillon (seule exception : `beat_id` remis à NULL).
+- `shot_performances` : plan, version, révision du plan, bible, directions, données, empreinte, note, statut. Déclencheur : figée hors brouillon, jamais supprimée.
+- `lipsync_jobs` : propriétaire, plan, piste, moteur, entrées figées, clé d'idempotence (unique par compte), empreinte, statut, tentatives, bail, prochaine exécution, résultat inconnu + décision, annulation, coût (nature simulée / réelle), résultat. Déclencheur `lipsync_jobs_status_guard` : transitions autorisées seulement, historique écrit par la base.
+- `lipsync_job_events` : ajout seul (acteur `drama.actor`).
+- TRUNCATE refusé sur les 4 tables.
+
+Vérifiée : base vide → 0012 ; base en 0011 remplie (plan, temps de jeu, réplique) → 0012 : données identiques, nouvelles colonnes à leurs valeurs neutres ; copie de la production simulée → 0012 (identique, 2ᵉ exécution sans effet) ; `drizzle-kit generate` : aucune différence.
+
 ## Tables prévues (phases suivantes)
 asset_tags, collections, collection_items, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 

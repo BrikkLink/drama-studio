@@ -5,6 +5,7 @@ import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import { ZodError } from "zod";
 import { sql, type Database } from "@drama/database";
+import type { LipSyncProvider } from "@drama/providers";
 import type { AppConfig } from "./config.js";
 import { SESSION_COOKIE, resolveSession, setSessionCookie } from "./lib/auth.js";
 import { HttpError, loggableError } from "./lib/errors.js";
@@ -25,11 +26,12 @@ import { promptRoutes } from "./routes/prompts.js";
 import { generationRoutes } from "./routes/generations.js";
 import { artDirectionRoutes } from "./routes/art-directions.js";
 import { shotRoutes } from "./routes/shots.js";
+import { performanceRoutes } from "./routes/performance.js";
 import type { GenerationEngine } from "./lib/engine.js";
 import { createEngine, createRuntime } from "./lib/runtime.js";
 import { syncCatalog, type ProvidersContext } from "./lib/providers.js";
 
-export interface AppContext { db: Database; storage: LocalStorage; importer: AssetImporter; config: AppConfig; providers: ProvidersContext }
+export interface AppContext { db: Database; storage: LocalStorage; importer: AssetImporter; config: AppConfig; providers: ProvidersContext; lipsync: Map<string, LipSyncProvider> }
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -54,6 +56,9 @@ const GUARD_MESSAGES: Record<string, string> = {
   character_voice_versions_frozen: "Version de voix figée",
   character_voices_current_validated: "La voix en service doit être une version validée",
   character_voices_locked: "Voix validée : ses réglages ne se modifient plus",
+  lipsync_tracks_frozen: "Piste labiale figée : calcule une nouvelle version",
+  shot_performances_frozen: "Performance verrouillée : crée une nouvelle version",
+  lipsync_jobs_transition: "Changement d'état de la tâche refusé",
 };
 const GUARD_CONSTRAINTS = new Set(Object.keys(GUARD_MESSAGES));
 
@@ -92,7 +97,7 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   const rt = await createRuntime(config);
   const { storage, importer, providers } = rt;
   await syncCatalog(db, providers.registry);
-  const ctx: AppContext = { db, storage, importer, config, providers };
+  const ctx: AppContext = { db, storage, importer, config, providers, lipsync: rt.lipsync };
 
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cookie);
@@ -168,6 +173,7 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   await app.register(async (s) => generationRoutes(s, ctx));
   await app.register(async (s) => artDirectionRoutes(s, ctx));
   await app.register(async (s) => shotRoutes(s, ctx));
+  await app.register(async (s) => performanceRoutes(s, ctx));
 
   // Moteur de génération : démarré avec le serveur, arrêté proprement (étape en cours terminée) à la fermeture.
   app.decorate("dramaContext", ctx);

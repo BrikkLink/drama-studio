@@ -123,3 +123,9 @@ export function assertManifest(m: ProviderManifest): void {
   }
   if (missing.length) throw new Error(`Manifeste « ${m.id} » incomplet : ${missing.join(", ")}`);
 }
+export {
+  assertLipSyncManifest, createLipSyncRegistry, createSimulatedLipSyncProvider, isSyncReport, LIPSYNC_CANDIDATES, resetSimulatedLipSync,
+  SIM_LIPSYNC_SCENARIOS, simulatedLipSyncStats,
+  type LipSyncChannel, type LipSyncInput, type LipSyncLicense, type LipSyncManifest, type LipSyncPoll, type LipSyncProvider, type LipSyncSubmit,
+  type SimLipSyncScenario, type SyncReport,
+} from "./lipsync.js";

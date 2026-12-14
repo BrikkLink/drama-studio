@@ -7,7 +7,7 @@ import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import {
-  ArrowDown, ArrowLeft, ArrowUp, Copy, FileText, History, Lock, MessageSquareQuote, Pencil, Plus, Trash2, Unlock, UserPlus, X,
+  ArrowDown, ArrowLeft, ArrowUp, Copy, Drama, FileText, History, Lock, MessageSquareQuote, Pencil, Plus, Trash2, Unlock, UserPlus, X,
 } from "lucide-react";
 import {
   BEAT_KINDS, BEAT_KINDS_WITHOUT_CHARACTER, BEAT_KIND_LABELS, BEAT_TIMINGS, BEAT_TIMING_LABELS, BODY_REGIONS, BODY_REGION_LABELS,
@@ -68,6 +68,7 @@ export function ShotPage() {
 
       <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
         {!locked && <button className="btn-ghost min-h-12" onClick={() => setSheet({ type: "camera" })}><Pencil size={20} />Caméra et plan</button>}
+        <Link to={`/shots/${id}/performance`} className="btn-ghost min-h-12"><Drama size={20} />Performance</Link>
         <button className="btn-ghost min-h-12" onClick={() => setSheet({ type: "recipe" })}><FileText size={20} />Recette</button>
         <button className="btn-ghost min-h-12" onClick={() => setSheet({ type: "history" })}><History size={20} />Historique</button>
         <button className="btn-ghost min-h-12" onClick={() => void run(() => api.post(`/api/shots/${id}/duplicate`))}><Copy size={20} />Dupliquer</button>

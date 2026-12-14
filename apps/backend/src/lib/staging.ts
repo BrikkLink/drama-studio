@@ -106,9 +106,11 @@ export async function loadShots(db: Db, shotIds: string[]): Promise<ShotInfo[]> 
     db.select({ b: shotBeats, expressionName: characterExpressions.name }).from(shotBeats)
       .leftJoin(characterExpressions, eq(characterExpressions.id, shotBeats.expressionId))
       .where(inArray(shotBeats.shotId, shotIds)).orderBy(asc(shotBeats.position), asc(shotBeats.createdAt)),
-    db.select({ l: dialogueLines, voiceVersion: characterVoiceVersions.version, voiceName: characterVoices.name })
+    db.select({ l: dialogueLines, voiceVersion: characterVoiceVersions.version, voiceName: characterVoices.name,
+      audioAssetId: assetVersions.assetId, audioVersion: assetVersions.version, audioDurationMs: assetVersions.durationMs })
       .from(dialogueLines).leftJoin(characterVoiceVersions, eq(characterVoiceVersions.id, dialogueLines.voiceVersionId))
       .leftJoin(characterVoices, eq(characterVoices.id, characterVoiceVersions.voiceId))
+      .leftJoin(assetVersions, eq(assetVersions.id, dialogueLines.audioAssetVersionId))
       .where(inArray(dialogueLines.shotId, shotIds)),
   ]);
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -124,6 +126,9 @@ export async function loadShots(db: Db, shotIds: string[]): Promise<ShotInfo[]> 
       return { b, expressionName, line: l ? {
         text: l.l.text, delivery: l.l.delivery, pronunciation: l.l.pronunciation, language: l.l.language, lipSync: l.l.lipSync,
         voiceVersionId: l.l.voiceVersionId, voiceVersion: l.voiceVersion ?? null, voiceName: l.voiceName ?? null, measuredDurationMs: l.l.measuredDurationMs,
+        rate: l.l.rate, articulation: l.l.articulation, pauseBeforeMs: l.l.pauseBeforeMs, pauseAfterMs: l.l.pauseAfterMs,
+        syncOffsetMs: l.l.syncOffsetMs, emotion: l.l.emotion, continuesFromBeatId: l.l.continuesFromBeatId,
+        audio: l.l.audioAssetVersionId && l.audioAssetId ? { assetId: l.audioAssetId, version: l.audioVersion!, assetVersionId: l.l.audioAssetVersionId, durationMs: l.audioDurationMs ?? null } : null,
       } : null };
     });
     const tl = computeTimeline(withLines.map(({ b, line }) => ({ id: b.id, kind: b.kind, timing: b.timing, durationMs: b.durationMs, line })));

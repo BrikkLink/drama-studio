@@ -29,6 +29,8 @@ if [ -n "$E2E_REAL_FAKES" ]; then
   sleep 2
   EXTRA="$EXTRA REAL_PROVIDERS=cloudflare,huggingface,pixverse PROVIDER_ENDPOINT_OVERRIDES=cloudflare=http://127.0.0.1:4555,huggingface=http://127.0.0.1:4556,pixverse=http://127.0.0.1:4557 PROVIDER_TIMEOUT_MS=3000 GENERATION_SUBMIT_TIMEOUT_MS=2000 PROVIDER_MIN_POLL_SEC=0 GENERATION_POLL_MS=500"
 fi
+# Relances rapides (parcours lip sync) : délais progressifs de 1,5 s au lieu de 30 s, interrogation toutes les 0,5 s.
+if [ -n "$E2E_FAST_RETRY" ]; then EXTRA="$EXTRA GENERATION_BACKOFF_MS=1500,3000 GENERATION_POLL_MS=500"; fi
 cd /home/claude/drama-studio/apps/backend
 env $EXTRA NODE_ENV=development DATABASE_URL="$E2E_DATABASE_URL" STORAGE_DIR=/tmp/e2e/storage WEB_ORIGIN=http://localhost:4173 \
   CREDENTIALS_KEYRING="${E2E_KEYRING:-v1=$(openssl rand -base64 32)}" SETUP_CODE=code-e2e-1234 API_PORT=3002 nohup node --import /home/claude/drama-studio/apps/backend/test/network-guard.mjs dist/server.js > /tmp/e2e/api.log 2>&1 < /dev/null &

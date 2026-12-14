@@ -4,15 +4,16 @@
  */
 import path from "node:path";
 import type { Database } from "@drama/database";
-import { createRegistry } from "@drama/providers";
+import { createLipSyncRegistry, createRegistry, type LipSyncProvider } from "@drama/providers";
 import type { AppConfig } from "../config.js";
 import { AssetImporter } from "./asset-import.js";
 import { loadKeyring } from "./crypto.js";
 import { GenerationEngine, type EngineOptions } from "./engine.js";
+import { LipSyncEngine } from "./lipsync-engine.js";
 import type { ProvidersContext } from "./providers.js";
 import { LocalStorage } from "./storage.js";
 
-export interface Runtime { storage: LocalStorage; importer: AssetImporter; providers: ProvidersContext; downloadDir: string }
+export interface Runtime { storage: LocalStorage; importer: AssetImporter; providers: ProvidersContext; downloadDir: string; lipsync: Map<string, LipSyncProvider> }
 
 export const maxBytesOf = (c: Pick<AppConfig, "MAX_IMAGE_MB" | "MAX_AUDIO_MB" | "MAX_VIDEO_MB">) => ({
   image: c.MAX_IMAGE_MB * 1024 * 1024, audio: c.MAX_AUDIO_MB * 1024 * 1024, video: c.MAX_VIDEO_MB * 1024 * 1024,
@@ -36,11 +37,21 @@ export async function createRuntime(config: AppConfig): Promise<Runtime> {
     })),
     voiceTimeoutMs: config.VOICE_TIMEOUT_SEC * 1000, maxVoiceBytes: maxBytesOf(config).audio,
   });
-  return { storage, importer: new AssetImporter(storage, maxBytesOf(config)), providers: { registry, keyring }, downloadDir };
+  // Phase 4.8 : moteurs de lip sync — seul le simulé existe (jamais en production par défaut), aucun moteur réel.
+  const lipsync = createLipSyncRegistry({ simulated: config.simulatedProviders });
+  return { storage, importer: new AssetImporter(storage, maxBytesOf(config)), providers: { registry, keyring }, downloadDir, lipsync };
+}
+
+export function createLipSyncEngine(config: AppConfig, db: Database, rt: Runtime, log?: EngineOptions["log"]): LipSyncEngine {
+  return new LipSyncEngine({
+    db, registry: rt.lipsync, storage: rt.storage, leaseMs: config.GENERATION_LEASE_MS, pollMs: config.GENERATION_POLL_MS,
+    backoffMs: config.GENERATION_BACKOFF_MS, submitTimeoutMs: config.GENERATION_SUBMIT_TIMEOUT_MS, ...(log ? { log } : {}),
+  });
 }
 
 export function createEngine(config: AppConfig, db: Database, rt: Runtime, extra: Partial<EngineOptions> = {}): GenerationEngine {
   return new GenerationEngine({
+    companions: [createLipSyncEngine(config, db, rt, extra.log)],
     db, providers: rt.providers, storage: rt.storage, importer: rt.importer, downloadDir: rt.downloadDir,
     leaseMs: config.GENERATION_LEASE_MS, pollMs: config.GENERATION_POLL_MS, backoffMs: config.GENERATION_BACKOFF_MS,
     submitTimeoutMs: config.GENERATION_SUBMIT_TIMEOUT_MS, attemptTimeoutMs: config.GENERATION_ATTEMPT_TIMEOUT_MS,

@@ -768,10 +768,26 @@ export const dialogueLines = pgTable("dialogue_lines", {
   lipSync: lipSyncMode("lip_sync").notNull().default("on_screen"),
   /** Renseignée plus tard, après synthèse réelle (phase lip sync). */
   measuredDurationMs: integer("measured_duration_ms"),
+  // ---- Phase 4.8 (ajouts) : interprétation et synchronisation.
+  /** Fichier audio de la réplique (Asset Vault) ; sa durée lue techniquement devient la durée MESURÉE. */
+  audioAssetVersionId: uuid("audio_asset_version_id").references(() => assetVersions.id, { onDelete: "restrict" }),
+  rate: real("rate").notNull().default(1),
+  articulation: real("articulation").notNull().default(1),
+  pauseBeforeMs: integer("pause_before_ms").notNull().default(0),
+  pauseAfterMs: integer("pause_after_ms").notNull().default(0),
+  /** Décalage son / image voulu (ms, + = son en avance). */
+  syncOffsetMs: integer("sync_offset_ms").notNull().default(0),
+  emotion: text("emotion"),
+  /** Réplique coupée par un changement de plan : cette partie continue celle-ci (clé étrangère écrite à la main). */
+  continuesFromBeatId: uuid("continues_from_beat_id"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t): PgTableExtraConfigValue[] => [
   index("dialogue_lines_shot_idx").on(t.shotId),
+  uniqueIndex("dialogue_lines_beat_char_uq").on(t.beatId, t.characterId),
+  check("dialogue_lines_perf", sql`${t.rate} between 0.5 and 2 and ${t.articulation} between 0.3 and 1.5
+    and ${t.pauseBeforeMs} between 0 and 5000 and ${t.pauseAfterMs} between 0 and 5000 and ${t.syncOffsetMs} between -500 and 500
+    and coalesce(char_length(${t.emotion}), 0) <= 80 and (${t.continuesFromBeatId} is null or ${t.continuesFromBeatId} <> ${t.beatId})`),
   foreignKey({ name: "dialogue_lines_beat_fk", columns: [t.beatId, t.shotId, t.characterId], foreignColumns: [shotBeats.id, shotBeats.shotId, shotBeats.characterId] }).onDelete("restrict"),
   foreignKey({ name: "dialogue_lines_voice_same_char_fk", columns: [t.voiceVersionId, t.characterId], foreignColumns: [characterVoiceVersions.id, characterVoiceVersions.characterId] }).onDelete("restrict"),
   check("dialogue_lines_text", sql`char_length(${t.text}) between 1 and 2000`),
@@ -1190,3 +1206,124 @@ export const budgetOverrides = pgTable("budget_overrides", {
   foreignKey({ name: "budget_overrides_request_same_owner_fk", columns: [t.requestId, t.ownerId], foreignColumns: [generationRequests.id, generationRequests.ownerId] }).onDelete("restrict"),
   uniqueIndex("budget_overrides_uq").on(t.requestId, t.budgetId),
 ]);
+
+// =============================================================================
+//  PHASE 4.8 — SYNCHRONISATION LABIALE ET PERFORMANCE DE PERSONNAGE
+// =============================================================================
+
+/**
+ * Piste labiale VERSIONNÉE d'une réplique : phonèmes, visèmes, syllabes, pauses, images clés de bouche.
+ * Calculée (jamais modifiée à la main) ; validée = figée. La réplique peut être supprimée : la piste reste
+ * dans l'historique (beat_id remis à NULL par la base, clé étrangère écrite à la main dans 0012).
+ */
+export const lipsyncTracks = pgTable("lipsync_tracks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  beatId: uuid("beat_id"),
+  shotId: uuid("shot_id").notNull().references(() => shots.id, { onDelete: "restrict" }),
+  characterId: uuid("character_id").notNull().references(() => characters.id, { onDelete: "restrict" }),
+  version: integer("version").notNull(),
+  status: referenceStatus("status").notNull().default("draft"),
+  voiceVersionId: uuid("voice_version_id"),
+  audioAssetVersionId: uuid("audio_asset_version_id").references(() => assetVersions.id, { onDelete: "restrict" }),
+  durationMs: integer("duration_ms").notNull(),
+  durationSource: text("duration_source").notNull(),
+  generator: text("generator").notNull(),
+  /** Empreinte des entrées (texte, rythme, articulation, langue, audio) : différente = piste obsolète. */
+  inputHash: char("input_hash", { length: 64 }).notNull(),
+  data: jsonb("data").notNull(),
+  note: text("note"),
+  validatedAt: ts("validated_at"),
+  createdAt: createdAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("lipsync_tracks_uq").on(t.beatId, t.version),
+  index("lipsync_tracks_shot_idx").on(t.shotId),
+  foreignKey({ name: "lipsync_tracks_voice_same_char_fk", columns: [t.voiceVersionId, t.characterId], foreignColumns: [characterVoiceVersions.id, characterVoiceVersions.characterId] }).onDelete("restrict"),
+  check("lipsync_tracks_version", sql`${t.version} >= 1`),
+  check("lipsync_tracks_validated_at", sql`(${t.status} = 'validated') = (${t.validatedAt} is not null)`),
+  check("lipsync_tracks_duration", sql`${t.durationMs} between 100 and 120000 and ${t.durationSource} in ('estimated', 'measured')`),
+  check("lipsync_tracks_note", sql`${t.note} is null or char_length(${t.note}) <= 500`),
+]);
+
+/**
+ * Performance VERSIONNÉE d'un plan (visage, corps, interprétation de chaque personnage) calculée depuis la mise en
+ * scène, les pistes labiales et les directions de jeu. Validée = figée (« performance verrouillée »).
+ */
+export const shotPerformances = pgTable("shot_performances", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  shotId: uuid("shot_id").notNull().references(() => shots.id, { onDelete: "restrict" }),
+  version: integer("version").notNull(),
+  status: referenceStatus("status").notNull().default("draft"),
+  /** Révision du plan au moment du calcul : différente de la révision actuelle = performance obsolète. */
+  shotRevision: integer("shot_revision").notNull(),
+  artDirectionVersionId: uuid("art_direction_version_id").references(() => artDirectionVersions.id, { onDelete: "restrict" }),
+  directions: jsonb("directions").notNull().default({}),
+  data: jsonb("data").notNull(),
+  hash: char("hash", { length: 64 }).notNull(),
+  note: text("note"),
+  validatedAt: ts("validated_at"),
+  createdAt: createdAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("shot_performances_uq").on(t.shotId, t.version),
+  check("shot_performances_version", sql`${t.version} >= 1 and ${t.shotRevision} >= 1`),
+  check("shot_performances_validated_at", sql`(${t.status} = 'validated') = (${t.validatedAt} is not null)`),
+  check("shot_performances_note", sql`${t.note} is null or char_length(${t.note}) <= 500`),
+]);
+
+export const lipsyncJobStatus = pgEnum("lipsync_job_status", ["pending", "preparing", "running", "completed", "failed", "canceled"]);
+
+/** Tâche de synchronisation labiale (moteur interchangeable), mêmes garanties que le moteur de génération 4.3. */
+export const lipsyncJobs = pgTable("lipsync_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  shotId: uuid("shot_id").notNull().references(() => shots.id, { onDelete: "restrict" }),
+  trackId: uuid("track_id").notNull().references(() => lipsyncTracks.id, { onDelete: "restrict" }),
+  adapterId: text("adapter_id").notNull(),
+  modelId: text("model_id").notNull(),
+  status: lipsyncJobStatus("status").notNull().default("pending"),
+  idempotencyKey: text("idempotency_key").notNull(),
+  requestHash: char("request_hash", { length: 64 }).notNull(),
+  /** Entrées figées à la création : piste, audio, voix, durée, décalage, paramètres. */
+  input: jsonb("input").notNull(),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  maxAttempts: integer("max_attempts").notNull().default(3),
+  /** Envois effectués pour la tentative en cours (noté AVANT l'appel). */
+  submitTries: integer("submit_tries").notNull().default(0),
+  remoteJobId: text("remote_job_id"),
+  nextRunAt: ts("next_run_at").notNull().defaultNow(),
+  leaseOwner: text("lease_owner"),
+  leaseExpiresAt: ts("lease_expires_at"),
+  deadlineAt: ts("deadline_at").notNull(),
+  cancelRequestedAt: ts("cancel_requested_at"),
+  outcomeUnknown: boolean("outcome_unknown").notNull().default(false),
+  unknownResolution: text("unknown_resolution"),
+  costNature: costNature("cost_nature").notNull(),
+  estimatedAmount: costMoney("estimated_amount"),
+  actualAmount: costMoney("actual_amount"),
+  currency: text("currency").notNull().default("EUR"),
+  result: jsonb("result"),
+  lastErrorCode: text("last_error_code"),
+  lastErrorMessage: text("last_error_message"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  startedAt: ts("started_at"),
+  finishedAt: ts("finished_at"),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("lipsync_jobs_idem_uq").on(t.ownerId, t.idempotencyKey),
+  index("lipsync_jobs_queue_idx").on(t.status, t.nextRunAt),
+  index("lipsync_jobs_shot_idx").on(t.shotId),
+  check("lipsync_jobs_unknown", sql`${t.unknownResolution} is null or ${t.unknownResolution} in ('not_executed', 'executed', 'resubmitted')`),
+  check("lipsync_jobs_finished", sql`(${t.status} in ('completed', 'failed', 'canceled')) = (${t.finishedAt} is not null)`),
+  check("lipsync_jobs_currency", sql`${t.currency} in ('EUR', 'USD')`),
+]);
+
+/** Historique des tâches de lip sync : écrit par la base à chaque changement d'état (ajout seul). */
+export const lipsyncJobEvents = pgTable("lipsync_job_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  jobId: uuid("job_id").notNull().references(() => lipsyncJobs.id, { onDelete: "restrict" }),
+  fromStatus: lipsyncJobStatus("from_status"),
+  toStatus: lipsyncJobStatus("to_status").notNull(),
+  actor: text("actor").notNull(),
+  note: text("note"),
+  at: ts("at").notNull().defaultNow(),
+}, (t) => [index("lipsync_job_events_job_idx").on(t.jobId, t.at)]);
+

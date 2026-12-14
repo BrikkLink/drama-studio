@@ -126,11 +126,16 @@ export const DEFAULT_BEAT_MS: Record<BeatKind, number> = {
 };
 export interface TimelineInput {
   id: string; kind: BeatKind; timing: BeatTiming; durationMs: number | null;
-  line?: { text: string; measuredDurationMs: number | null } | null;
+  /** Phase 4.8 : rythme (vitesse de parole) et pauses avant / après la réplique. */
+  line?: { text: string; measuredDurationMs: number | null; rate?: number; pauseBeforeMs?: number; pauseAfterMs?: number } | null;
 }
 export interface TimelineEntry { id: string; startMs: number; durationMs: number; source: "set" | "measured" | "estimated" | "default" }
 export function estimateLineMs(text: string): number {
   return Math.max(800, Math.ceil((text.trim().length / SPEECH_CHARS_PER_SECOND) * 1000));
+}
+/** Durée parlée estimée (sans pauses) pour un rythme donné (1 = normal). */
+export function lineSpeechEstimateMs(text: string, rate = 1): number {
+  return Math.max(800, Math.ceil(((text.trim().length / SPEECH_CHARS_PER_SECOND) * 1000) / Math.max(0.5, Math.min(2, rate))));
 }
 /**
  * Ordre temporel : chaque temps de jeu commence après la fin de tout ce qui précède, ou en même temps que le
@@ -144,8 +149,11 @@ export function computeTimeline(beats: TimelineInput[]): { entries: TimelineEntr
     let durationMs: number;
     let source: TimelineEntry["source"];
     if (b.durationMs) { durationMs = b.durationMs; source = "set"; }
-    else if (b.kind === "line" && b.line?.measuredDurationMs) { durationMs = b.line.measuredDurationMs; source = "measured"; }
-    else if (b.kind === "line" && b.line) { durationMs = estimateLineMs(b.line.text); source = "estimated"; }
+    else if (b.kind === "line" && b.line) {
+      const pauses = (b.line.pauseBeforeMs ?? 0) + (b.line.pauseAfterMs ?? 0);
+      if (b.line.measuredDurationMs) { durationMs = b.line.measuredDurationMs + pauses; source = "measured"; }
+      else { durationMs = lineSpeechEstimateMs(b.line.text, b.line.rate ?? 1) + pauses; source = "estimated"; }
+    }
     else { durationMs = DEFAULT_BEAT_MS[b.kind]; source = "default"; }
     const startMs = i > 0 && b.timing === "with_previous" ? prevStart : cursor;
     entries.push({ id: b.id, startMs, durationMs, source });
@@ -215,6 +223,17 @@ const lineFields = {
   pronunciation: optText(500),
   language: z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/, "Langue invalide (ex. fr-BE)").nullable().optional(),
   lipSync: z.enum(LIP_SYNC_MODES).optional(),
+  // Phase 4.8 — interprétation et synchronisation.
+  rate: z.number().min(0.5).max(2).optional(),
+  articulation: z.number().min(0.3).max(1.5).optional(),
+  pauseBeforeMs: z.number().int().min(0).max(5000).optional(),
+  pauseAfterMs: z.number().int().min(0).max(5000).optional(),
+  syncOffsetMs: z.number().int().min(-500).max(500).optional(),
+  emotion: optText(80),
+  /** Réplique coupée par un changement de plan : cette partie CONTINUE la réplique d'un plan précédent. */
+  continuesFromBeatId: uuid.nullable().optional(),
+  /** Fichier audio de la réplique (Asset Vault, type audio, même compte) ; null = retirer. */
+  audio: z.object({ assetId: uuid, version: z.number().int().positive().optional() }).nullable().optional(),
 };
 export const beatFields = {
   kind: z.enum(BEAT_KINDS),
@@ -257,6 +276,9 @@ export interface ShotCharacterInfo {
 export interface DialogueLineInfo {
   text: string; delivery: string | null; pronunciation: string | null; language: string | null; lipSync: LipSyncMode;
   voiceVersionId: string | null; voiceVersion: number | null; voiceName: string | null; measuredDurationMs: number | null;
+  rate: number; articulation: number; pauseBeforeMs: number; pauseAfterMs: number; syncOffsetMs: number; emotion: string | null;
+  continuesFromBeatId: string | null;
+  audio: { assetId: string; version: number; assetVersionId: string; durationMs: number | null } | null;
 }
 export interface BeatInfo {
   id: string; position: number; kind: BeatKind; timing: BeatTiming; characterId: string | null; targetCharacterId: string | null;
