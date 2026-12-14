@@ -1,8 +1,8 @@
 # PROJECT_STATUS
 
 **Mis à jour :** 14/12/2026
-**Phase actuelle :** 4.6 — voix ✅ (architecture indépendante du moteur, fiche vocale versionnée ; faux exécutable, aucun modèle réel) — **en attente de validation avant la 4.7**
-**Prochaine étape :** 4.7 après ta validation. Les vraies générations (image, vidéo, voix) attendent la VM, tes comptes et ton accord explicite
+**Phase actuelle :** 4.6 — voix ✅ **clôturée** (validée par Kuros le 14/12/2026). Phase 4.7 : **non commencée** — proposition dans `docs/ROADMAP_PRODUCTION.md`, en attente de validation
+**Prochaine étape :** validation de la feuille de route de production (`docs/ROADMAP_PRODUCTION.md`) puis 4.7 sur autorisation explicite. Les vraies générations (image, vidéo, voix) attendent la VM, tes comptes et ton accord explicite
 
 **Avancement estimé :** MVP ≈ 58 % · produit complet ≈ 30 % (connecteurs image, vidéo, voix prêts mais jamais exécutés pour de vrai ; production d'épisode et montage à venir)
 

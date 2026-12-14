@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1 — 14/12/2026 — Clôture officielle de la phase 4.6 (documentation seulement)
+- Phase 4.6 validée par Kuros et clôturée. Aucune modification du code.
+- Feuille de route de production audiovisuelle et proposition pour la 4.7 : `docs/ROADMAP_PRODUCTION.md` (aucun travail de 4.7 commencé).
+
 ## 0.10.0 — 14/12/2026 — Phase 4.6 : voix (architecture indépendante du moteur, fiche vocale versionnée)
 - **Protocole `drama-voice/1`** : moteur vocal = exécutant local séparé (sans shell, arguments fixes, environnement réduit, délai puis arrêt forcé) + déclaration. Kokoro-82M (premier candidat) et Piper (alternative) **déclarés**, jamais installés ni exécutés ; tests avec un faux exécutable.
 - **Licences vérifiées voix par voix** (`docs/VOICE_ENGINES.md`) ; voix sans licence connue refusée ; voix AGPL signalée ; voix à plusieurs locuteurs non déclarées.
