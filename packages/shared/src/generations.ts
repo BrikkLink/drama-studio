@@ -124,7 +124,7 @@ export interface GenerationEventInfo { fromStatus: GenerationStatus | null; toSt
 export interface GenerationResultInfo { position: number; assetId: string; assetVersion: number; mimeType: string; kind: string }
 export interface GenerationInfo {
   id: string; status: GenerationStatus; kind: GenerationKind; adapterId: string; modelId: string; simulated: boolean;
-  templateId: string; templateName: string | null; templateVersion: number | null; projectId: string | null; episodeId: string | null; sceneId: string | null;
+  templateId: string; templateName: string | null; templateVersion: number | null; projectId: string | null; episodeId: string | null; sceneId: string | null; shotId: string | null;
   prompt: string; attemptCount: number; maxAttempts: number; nextRunAt: string; deadlineAt: string;
   cancelRequested: boolean; lastErrorCode: string | null; lastErrorMessage: string | null; budgetOverride: boolean;
   /** Issue inconnue chez un fournisseur sans idempotence : jamais renvoyée automatiquement. */

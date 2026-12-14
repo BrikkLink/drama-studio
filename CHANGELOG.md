@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.0 — 14/12/2026 — Phase 4.7 : mise en scène (tout simulé)
+- **Bible artistique de série** (multi-styles) : plusieurs bibles par projet, une principale ; versions validées figées par la base ; mise en service explicite ; références de style (Asset Vault, aucune copie). Préréglages modifiables : 3D toon cinématographique (référence de la première série), 2.5D stylisée, 2D, réaliste. Rien n'est validé sans toi.
+- **Plans** sous les scènes : valeur de plan, hauteur et mouvement de caméra, angle du décor, objectif, durée, transition d'entrée, moment / météo, statut, révision ; continuité **héritée** du plan précédent ; duplication ; ordre.
+- **Temps de jeu** ordonnés (action, réaction, regard, geste, expression, déplacement, réplique, pause, caméra) avec cible, partie du corps, intensité, intention, enchaînement et minutage calculé (fonction partagée serveur / écran).
+- **Répliques** : voix en service figée à l'écriture, remplacée seulement sur demande ; mode lèvres (à l'image / hors champ / voix off) et durée mesurée prévue pour le lip sync.
+- **Continuité** contrôlée par épisode ; **verrouillage** d'un plan (mise en scène + version de bible figées) ; **historique** complet en ajout seul.
+- **Recette à blanc** (aucun envoi) avec empreinte, prompts image clé / animation, étapes et dépendances (lip sync, jeu dirigé, assemblage déclarés pour 4.8 / 4.9, sans moteur).
+- Variables `shot.*` et `series.*` ; génération simulée depuis un plan (`shotId`) ; **export JSON** du storyboard ; entrée « Storyboard » activée.
+- Migration **0011** (ajouts seuls).
+- **Changements de comportement signalés** :
+  - l'ordre des images de référence envoyées suit désormais celui des références (identité d'abord) au lieu de l'ordre de la base ;
+  - une référence de style n'est jamais l'image de départ d'une vidéo ;
+  - une scène refuse de retirer un personnage présent dans un plan (`in_shots`) et de changer de décor si des plans utilisent un angle de l'ancien (`shots_use_angles`) ;
+  - les refus des garde-fous de la base deviennent des 409 lisibles (au lieu d'erreurs 500) ;
+  - le contexte d'aperçu de prompt contient `shotId`.
+
 ## 0.10.1 — 14/12/2026 — Clôture officielle de la phase 4.6 (documentation seulement)
 - Phase 4.6 validée par Kuros et clôturée. Aucune modification du code.
 - Feuille de route de production audiovisuelle et proposition pour la 4.7 : `docs/ROADMAP_PRODUCTION.md` (aucun travail de 4.7 commencé).

@@ -1,6 +1,6 @@
 # Drama Studio — feuille de route de production audiovisuelle
 
-Version 1 — 14/12/2026. **Document de préparation.** Rien de ce qui est décrit ici n'est construit.
+Version 1 — 14/12/2026. Document de préparation, validé par Kuros le 14/12/2026 pour la 4.7 (avec la 3D toon cinématographique / 2.5D comme direction de référence de la première série et un budget maximal de 15 € pour le premier essai réel, rien d'activé). **État : 4.7 construite (voir CHANGELOG 0.11.0) ; 4.8 et suivantes non commencées.**
 Contraintes de préparation respectées :
 - aucun code modifié, aucun modèle téléchargé ;
 - aucun appel réel à un fournisseur, aucun crédit consommé, aucun déploiement ;

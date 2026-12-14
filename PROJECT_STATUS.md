@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
 **Mis à jour :** 14/12/2026
-**Phase actuelle :** 4.6 — voix ✅ **clôturée** (validée par Kuros le 14/12/2026). Phase 4.7 : **non commencée** — proposition dans `docs/ROADMAP_PRODUCTION.md`, en attente de validation
-**Prochaine étape :** validation de la feuille de route de production (`docs/ROADMAP_PRODUCTION.md`) puis 4.7 sur autorisation explicite. Les vraies générations (image, vidéo, voix) attendent la VM, tes comptes et ton accord explicite
+**Phase actuelle :** 4.7 — mise en scène ✅ construite et testée, **en attente de validation**. 4.6 clôturée (validée le 14/12/2026).
+**Prochaine étape :** ta validation de la 4.7. La 4.8 (lip sync et jeu dirigé, simulés) n'est PAS commencée. Les vraies générations attendent la VM, tes comptes et ton accord explicite (budget initial prévu : 15 € maximum, rien d'activé).
 
-**Avancement estimé :** MVP ≈ 58 % · produit complet ≈ 30 % (connecteurs image, vidéo, voix prêts mais jamais exécutés pour de vrai ; production d'épisode et montage à venir)
+**Avancement estimé :** MVP ≈ 63 % · produit complet ≈ 34 % (connecteurs image, vidéo, voix prêts mais jamais exécutés pour de vrai ; production d'épisode et montage à venir)
 
 ## Terminé (avec preuve)
 | Fonctionnalité | Preuve |
@@ -45,6 +45,15 @@
 | Remboursements : inconnu jamais déduit, confirmé déduit du net et du budget, garde-fous SQL, isolation | `cancel-refunds.test.ts`, `video.py` |
 | Voix : protocole `drama-voice/1`, Kokoro et Piper déclarés (licences voix par voix), faux exécutable, aucune injection | `voice.test.ts` |
 | Fiche vocale versionnée : version validée figée (base), voix en service sur choix explicite, même version sur tous les épisodes | `voice.test.ts`, `voice.py`, `migration.test.ts` |
+| **Bible artistique de série** multi-styles, versionnée (validée = figée par la base), bible principale, références de style, préréglage 3D toon modifiable | `staging.test.ts`, `storyboard.py` |
+| **Plans** : caméra (valeur, hauteur, mouvement, angle du décor, objectif), durée, transition, continuité héritée du plan précédent, duplication, ordre | `staging.test.ts`, `storyboard.py` |
+| **Temps de jeu ordonnés** : action, réaction, regard (vers qui), geste, expression, déplacement, réplique, pause, caméra ; partie du corps, intensité, intention ; enchaînement après / en même temps ; minutage calculé | `staging.test.ts` (dont fonction partagée), `storyboard.py` |
+| **Répliques** par personnage, voix en service figée à l'écriture, remplacée seulement sur demande ; mode lèvres (préparation lip sync) | `staging.test.ts`, `storyboard.py` |
+| **Continuité** contrôlée (tenue, accessoires, marques, moment, météo, jeu trop long, voix manquante, lèvres hors champ) ; rupture voulue notée | `staging.test.ts`, `storyboard.py` |
+| **Verrouillage** d'un plan : mise en scène et version de bible figées (base) ; déverrouillage explicite tracé ; **historique complet** en ajout seul | `staging.test.ts` |
+| **Recette à blanc** déterministe (empreinte) : prompts image clé et animation, répliques, étapes de production avec dépendances (lip sync, jeu, assemblage déclarés sans moteur) | `staging.test.ts`, `storyboard.py` |
+| Variables `shot.*` et `series.*` dans la Prompt Factory ; génération **simulée** depuis un plan, rattachée au plan | `staging.test.ts` |
+| **Export JSON** du storyboard (`drama-storyboard/1`) | `staging.test.ts`, `storyboard.py` |
 
 ## Migrations
 | Fichier | Contenu |
@@ -60,21 +69,23 @@
 | `0008_video_reported_cost` | coût annoncé par le fournisseur sur la tentative — ajouts uniquement |
 | `0009_cancel_refunds` | issue des annulations + journal des remboursements (ajout seul) — ajouts uniquement |
 | `0010_voice_versions` | fiche vocale versionnée et protégée — ajouts uniquement |
+| `0011_shots_art_direction` | bible artistique, plans, temps de jeu, répliques, historique (7 tables) + `generation_requests.shot_id` — ajouts uniquement |
 
-Vérifiées : base vide → 0010 ; bases en 0003 et 0006 remplies → 0010 (tests) ; copie de la production simulée 0001 → 0010 le 14/12/2026 (empreinte identique, 2ᵉ exécution sans effet, production intacte, copie supprimée).
+Vérifiées : base vide → 0011 ; bases en 0003 et 0006 remplies → 0011 (tests) ; copie de la production simulée 0001 → 0011 le 14/12/2026 (empreinte identique, 2ᵉ exécution sans effet, production intacte, copie supprimée).
 
 ## Tests (dernier passage : 14/12/2026)
-- Backend : **352 / 352** — dont `voice` 26 · `pixverse` 46 · `cancel-refunds` 12 · `real-providers` 56 · `generations` 43 · `isolation` · `migration` 5
-- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` · `voice` — 11/11 ✅
+- Backend : **383 / 383** — dont `staging` 31 · `voice` 26 · `pixverse` 46 · `cancel-refunds` 12 · `real-providers` 56 · `generations` 43 · `isolation` · `migration` 5
+- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` · `voice` · `storyboard` — 12/12 ✅
 - Sauvegarde / restauration : ✅ (voir RECOVERY.md)
 - **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle, `drama-credentials` dans son emballage systemd/sudo (testé en direct)
-- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.6 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
+- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.7 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
 
 ## Restant
 - Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
 - Phase 2b : Asset Vault (tags, collections, favoris, nouvelles versions, métadonnées)
-- Phase 3 : Prompt Factory, plans (shots), export JSON/PDF du storyboard
-- Vraies générations Cloudflare / Hugging Face / PixVerse (critères 7, 8) à faire sur la VM avec ton accord · 4.6 suite des connecteurs (voix…) · 4.7 coûts
+- Export PDF du storyboard (le JSON est fait)
+- Feuille de route (`docs/ROADMAP_PRODUCTION.md`) : 4.8 lip sync et jeu dirigé · 4.9 worker média · 4.10 graphe de production · 4.11 contrôle de cohérence · puis 1er plan réel (budget ≤ 15 €, sur ton accord)
+- Vraies générations Cloudflare / Hugging Face / PixVerse / voix (critères 7, 8) à faire sur la VM avec ton accord
 - Phases 5 à 8 : worker média FFmpeg, production, Final Cut, stabilisation
 - Avant mise en ligne : les 4 correctifs listés dans le dossier de préproduction (clés B2 dans backup.env, accès aux métadonnées Oracle, état « dernière sauvegarde », restauration de contrôle mensuelle)
 
@@ -82,6 +93,8 @@ Vérifiées : base vide → 0010 ; bases en 0003 et 0006 remplies → 0010 (test
 - Bundle JS ~520 Ko : découpage par page à faire
 - Épisodes : pas encore de modification du titre/synopsis
 - Le réordonnancement se fait par boutons ↑/↓ (pas de glisser-déposer)
+- Continuité : contrôlée entre plans consécutifs d'une même scène ; pas encore entre épisodes
+- Durée des répliques : estimée (14 caractères/s) tant qu'aucune synthèse n'a été mesurée
 
 ## Incidents de l'environnement de développement (résolus)
 - `REASSIGN OWNED` a transféré par erreur la base de dev → rétablie, vérifiée, consigne dans DEVELOPMENT.md

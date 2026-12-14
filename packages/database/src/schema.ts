@@ -311,6 +311,8 @@ export const characterVoiceVersions = pgTable("character_voice_versions", {
 }, (t): PgTableExtraConfigValue[] => [
   uniqueIndex("character_voice_versions_uq").on(t.voiceId, t.version),
   uniqueIndex("character_voice_versions_id_voice_uq").on(t.id, t.voiceId),
+  // Phase 4.7 (ajout seul) : cible de la clé composée « réplique → version de voix du MÊME personnage ».
+  uniqueIndex("character_voice_versions_id_char_uq").on(t.id, t.characterId),
   index("character_voice_versions_char_idx").on(t.characterId),
   foreignKey({ name: "character_voice_versions_voice_fk", columns: [t.voiceId, t.characterId], foreignColumns: [characterVoices.id, characterVoices.characterId] }).onDelete("restrict"),
   foreignKey({ name: "character_voice_versions_based_on_fk", columns: [t.basedOnVersionId, t.voiceId], foreignColumns: [t.id, t.voiceId] }).onDelete("restrict"),
@@ -571,6 +573,223 @@ export const sceneReferences = pgTable("scene_references", {
   uniqueIndex("scene_references_env_uq").on(t.sceneId, t.environmentReferenceId).where(sql`${t.environmentReferenceId} is not null`),
 ]);
 
+// =============================================================================
+//  PHASE 4.7 — MISE EN SCÈNE : bible artistique de série, plans, temps de jeu, répliques, continuité
+// =============================================================================
+
+export const artStyleFamily = pgEnum("art_style_family", ["3d_toon", "stylized_2_5d", "2d_animation", "anime", "realistic", "stop_motion", "other"]);
+export const shotSize = pgEnum("shot_size", [
+  "extreme_wide", "wide", "full", "medium_wide", "medium", "medium_close", "close", "extreme_close", "insert", "over_shoulder", "two_shot", "pov",
+]);
+export const cameraMovement = pgEnum("camera_movement", ["static", "pan", "tilt", "dolly_in", "dolly_out", "truck", "crane", "handheld", "orbit", "zoom_in", "zoom_out", "tracking"]);
+export const cameraHeight = pgEnum("camera_height", ["eye_level", "high", "low", "birds_eye", "worms_eye", "dutch"]);
+export const shotTransition = pgEnum("shot_transition", ["cut", "fade", "dissolve", "match_cut", "whip_pan"]);
+export const shotStatus = pgEnum("shot_status", ["draft", "ready", "locked"]);
+export const beatKind = pgEnum("beat_kind", ["action", "reaction", "gesture", "look", "expression", "movement", "line", "pause", "camera"]);
+export const beatTiming = pgEnum("beat_timing", ["after_previous", "with_previous"]);
+export const bodyRegion = pgEnum("body_region", ["face", "eyes", "mouth", "head", "hands", "upper_body", "full_body"]);
+export const screenPosition = pgEnum("screen_position", ["left", "center_left", "center", "center_right", "right", "background", "off_screen"]);
+export const lipSyncMode = pgEnum("lip_sync_mode", ["on_screen", "off_screen", "voice_over"]);
+
+/**
+ * Bible artistique d'une série (projet). Plusieurs bibles possibles (multi-styles) ; une seule « principale »
+ * par projet. Le contenu est dans art_direction_versions ; current_version_id = version VALIDÉE en service.
+ */
+export const artDirections = pgTable("art_directions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "restrict" }),
+  name: text("name").notNull(),
+  isPrimary: boolean("is_primary").notNull().default(false),
+  currentVersionId: uuid("current_version_id"),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  index("art_directions_project_idx").on(t.projectId),
+  uniqueIndex("art_directions_one_primary").on(t.projectId).where(sql`${t.isPrimary} and ${t.archivedAt} is null`),
+  foreignKey({ name: "art_directions_current_same_fk", columns: [t.currentVersionId, t.id], foreignColumns: [artDirectionVersions.id, artDirectionVersions.artDirectionId] }).onDelete("restrict"),
+  check("art_directions_name", sql`char_length(${t.name}) between 1 and 120`),
+]);
+
+/** Version d'une bible. Validée ou rejetée, elle ne change plus (garde-fou dans la base). */
+export const artDirectionVersions = pgTable("art_direction_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  artDirectionId: uuid("art_direction_id").notNull().references(() => artDirections.id, { onDelete: "restrict" }),
+  version: integer("version").notNull(),
+  status: referenceStatus("status").notNull().default("draft"),
+  styleFamily: artStyleFamily("style_family").notNull(),
+  /** Prompt de style permanent, injecté dans toutes les recettes de la série. */
+  stylePrompt: text("style_prompt").notNull(),
+  rendering: text("rendering"),
+  palette: text("palette"),
+  lighting: text("lighting"),
+  cameraLanguage: text("camera_language"),
+  characterDesign: text("character_design"),
+  environmentDesign: text("environment_design"),
+  forbidden: text("forbidden"),
+  aspectRatio: text("aspect_ratio").notNull().default("9:16"),
+  basedOnVersionId: uuid("based_on_version_id"),
+  note: text("note"),
+  validatedAt: ts("validated_at"),
+  createdAt: createdAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("art_direction_versions_uq").on(t.artDirectionId, t.version),
+  uniqueIndex("art_direction_versions_id_ad_uq").on(t.id, t.artDirectionId),
+  foreignKey({ name: "art_direction_versions_based_on_fk", columns: [t.basedOnVersionId, t.artDirectionId], foreignColumns: [t.id, t.artDirectionId] }).onDelete("restrict"),
+  check("art_direction_versions_version", sql`${t.version} >= 1`),
+  check("art_direction_versions_validated_at", sql`(${t.status} = 'validated') = (${t.validatedAt} is not null)`),
+  check("art_direction_versions_aspect", sql`${t.aspectRatio} ~ '^[0-9]{1,2}:[0-9]{1,2}$'`),
+  check("art_direction_versions_lengths", sql`char_length(${t.stylePrompt}) between 1 and 4000
+    and coalesce(char_length(${t.rendering}), 0) <= 2000 and coalesce(char_length(${t.palette}), 0) <= 2000
+    and coalesce(char_length(${t.lighting}), 0) <= 2000 and coalesce(char_length(${t.cameraLanguage}), 0) <= 2000
+    and coalesce(char_length(${t.characterDesign}), 0) <= 2000 and coalesce(char_length(${t.environmentDesign}), 0) <= 2000
+    and coalesce(char_length(${t.forbidden}), 0) <= 2000 and coalesce(char_length(${t.note}), 0) <= 500`),
+]);
+
+/** Références de style d'une version de bible (fichiers de l'Asset Vault, aucune copie). Figées avec la version. */
+export const artDirectionReferences = pgTable("art_direction_references", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  versionId: uuid("version_id").notNull().references(() => artDirectionVersions.id, { onDelete: "restrict" }),
+  assetVersionId: uuid("asset_version_id").notNull().references(() => assetVersions.id, { onDelete: "restrict" }),
+  note: text("note"),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("art_direction_references_uq").on(t.versionId, t.assetVersionId),
+  check("art_direction_references_note", sql`${t.note} is null or char_length(${t.note}) <= 300`),
+]);
+
+/** Plan : unité de mise en scène sous une scène (caméra, durée, transition, continuité de lieu). */
+export const shots = pgTable("shots", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sceneId: uuid("scene_id").notNull(),
+  episodeId: uuid("episode_id").notNull(),
+  position: integer("position").notNull(),
+  title: text("title").notNull(),
+  description: text("description"),
+  shotSize: shotSize("shot_size").notNull().default("medium"),
+  cameraMovement: cameraMovement("camera_movement").notNull().default("static"),
+  cameraHeight: cameraHeight("camera_height").notNull().default("eye_level"),
+  /** Angle du décor de la scène (vérifié par l'API : même décor que la scène). */
+  cameraAngleId: uuid("camera_angle_id").references(() => environmentCameraAngles.id, { onDelete: "restrict" }),
+  lens: text("lens"),
+  durationMs: integer("duration_ms").notNull().default(4000),
+  transitionIn: shotTransition("transition_in").notNull().default("cut"),
+  timeOfDay: timeOfDay("time_of_day"),
+  weather: weather("weather"),
+  continuityNote: text("continuity_note"),
+  status: shotStatus("status").notNull().default("draft"),
+  revision: integer("revision").notNull().default(1),
+  /** Bible figée au verrouillage du plan (continuité de style garantie, même si la bible en service change ensuite). */
+  lockedArtDirectionVersionId: uuid("locked_art_direction_version_id").references(() => artDirectionVersions.id, { onDelete: "restrict" }),
+  lockedAt: ts("locked_at"),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  index("shots_scene_idx").on(t.sceneId, t.position),
+  uniqueIndex("shots_id_scene_uq").on(t.id, t.sceneId),
+  foreignKey({ name: "shots_scene_fk", columns: [t.sceneId, t.episodeId], foreignColumns: [scenes.id, scenes.episodeId] }).onDelete("restrict").onUpdate("cascade"),
+  check("shots_duration", sql`${t.durationMs} between 500 and 120000`),
+  check("shots_revision", sql`${t.revision} >= 1`),
+  check("shots_locked", sql`(${t.status} = 'locked') = (${t.lockedAt} is not null and ${t.lockedArtDirectionVersionId} is not null)`),
+  check("shots_lengths", sql`char_length(${t.title}) between 1 and 200 and coalesce(char_length(${t.description}), 0) <= 4000
+    and coalesce(char_length(${t.lens}), 0) <= 100 and coalesce(char_length(${t.continuityNote}), 0) <= 1000`),
+]);
+
+/** Personnages d'un plan (sous-ensemble de la scène) + état de continuité de chacun dans ce plan. */
+export const shotCharacters = pgTable("shot_characters", {
+  shotId: uuid("shot_id").notNull(),
+  sceneId: uuid("scene_id").notNull(),
+  characterId: uuid("character_id").notNull(),
+  outfitId: uuid("outfit_id"),
+  expressionId: uuid("expression_id"),
+  screenPosition: screenPosition("screen_position").notNull().default("center"),
+  props: text("props"),
+  marks: text("marks"),
+  /** Changement VOULU par rapport au plan précédent (la rupture n'est alors plus signalée comme une erreur). */
+  continuityNote: text("continuity_note"),
+  createdAt: createdAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  primaryKey({ columns: [t.shotId, t.characterId] }),
+  foreignKey({ name: "shot_characters_shot_fk", columns: [t.shotId, t.sceneId], foreignColumns: [shots.id, shots.sceneId] }).onDelete("restrict"),
+  foreignKey({ name: "shot_characters_in_scene_fk", columns: [t.sceneId, t.characterId], foreignColumns: [sceneCharacters.sceneId, sceneCharacters.characterId] }).onDelete("restrict"),
+  foreignKey({ name: "shot_characters_outfit_fk", columns: [t.outfitId, t.characterId], foreignColumns: [characterOutfits.id, characterOutfits.characterId] }).onDelete("restrict"),
+  foreignKey({ name: "shot_characters_expression_fk", columns: [t.expressionId, t.characterId], foreignColumns: [characterExpressions.id, characterExpressions.characterId] }).onDelete("restrict"),
+  check("shot_characters_lengths", sql`coalesce(char_length(${t.props}), 0) <= 500 and coalesce(char_length(${t.marks}), 0) <= 500 and coalesce(char_length(${t.continuityNote}), 0) <= 500`),
+]);
+
+/**
+ * Temps de jeu : unité ordonnée de la mise en scène d'un plan (action, réaction, regard, geste, expression,
+ * mouvement, réplique, pause, caméra). L'ordre temporel = position + enchaînement (après / en même temps que le précédent).
+ */
+export const shotBeats = pgTable("shot_beats", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  shotId: uuid("shot_id").notNull().references(() => shots.id, { onDelete: "restrict" }),
+  position: integer("position").notNull(),
+  kind: beatKind("kind").notNull(),
+  timing: beatTiming("timing").notNull().default("after_previous"),
+  characterId: uuid("character_id"),
+  targetCharacterId: uuid("target_character_id"),
+  expressionId: uuid("expression_id"),
+  bodyRegion: bodyRegion("body_region"),
+  description: text("description"),
+  intention: text("intention"),
+  intensity: integer("intensity"),
+  durationMs: integer("duration_ms"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  index("shot_beats_shot_idx").on(t.shotId, t.position),
+  uniqueIndex("shot_beats_id_shot_char_uq").on(t.id, t.shotId, t.characterId),
+  foreignKey({ name: "shot_beats_character_fk", columns: [t.shotId, t.characterId], foreignColumns: [shotCharacters.shotId, shotCharacters.characterId] }).onDelete("restrict"),
+  foreignKey({ name: "shot_beats_target_fk", columns: [t.shotId, t.targetCharacterId], foreignColumns: [shotCharacters.shotId, shotCharacters.characterId] }).onDelete("restrict"),
+  foreignKey({ name: "shot_beats_expression_fk", columns: [t.expressionId, t.characterId], foreignColumns: [characterExpressions.id, characterExpressions.characterId] }).onDelete("restrict"),
+  check("shot_beats_character_rule", sql`case when ${t.kind} in ('pause', 'camera') then ${t.characterId} is null else ${t.characterId} is not null end`),
+  check("shot_beats_target_rule", sql`${t.targetCharacterId} is null or (${t.characterId} is not null and ${t.targetCharacterId} <> ${t.characterId})`),
+  check("shot_beats_expression_rule", sql`(${t.kind} <> 'expression' or ${t.expressionId} is not null or ${t.description} is not null)`),
+  check("shot_beats_intensity", sql`${t.intensity} is null or ${t.intensity} between 1 and 5`),
+  check("shot_beats_duration", sql`${t.durationMs} is null or ${t.durationMs} between 100 and 60000`),
+  check("shot_beats_lengths", sql`coalesce(char_length(${t.description}), 0) <= 2000 and coalesce(char_length(${t.intention}), 0) <= 1000`),
+]);
+
+/**
+ * Réplique (temps de jeu de type « line ») : texte, jeu, prononciation, et la VERSION DE VOIX figée à l'écriture.
+ * Préparée pour la synchronisation labiale (mode, durée mesurée après synthèse).
+ */
+export const dialogueLines = pgTable("dialogue_lines", {
+  beatId: uuid("beat_id").primaryKey(),
+  shotId: uuid("shot_id").notNull(),
+  characterId: uuid("character_id").notNull(),
+  text: text("text").notNull(),
+  delivery: text("delivery"),
+  pronunciation: text("pronunciation"),
+  language: text("language"),
+  voiceVersionId: uuid("voice_version_id"),
+  lipSync: lipSyncMode("lip_sync").notNull().default("on_screen"),
+  /** Renseignée plus tard, après synthèse réelle (phase lip sync). */
+  measuredDurationMs: integer("measured_duration_ms"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  index("dialogue_lines_shot_idx").on(t.shotId),
+  foreignKey({ name: "dialogue_lines_beat_fk", columns: [t.beatId, t.shotId, t.characterId], foreignColumns: [shotBeats.id, shotBeats.shotId, shotBeats.characterId] }).onDelete("restrict"),
+  foreignKey({ name: "dialogue_lines_voice_same_char_fk", columns: [t.voiceVersionId, t.characterId], foreignColumns: [characterVoiceVersions.id, characterVoiceVersions.characterId] }).onDelete("restrict"),
+  check("dialogue_lines_text", sql`char_length(${t.text}) between 1 and 2000`),
+  check("dialogue_lines_language", sql`${t.language} is null or ${t.language} ~ '^[a-z]{2,3}(-[A-Z]{2})?$'`),
+  check("dialogue_lines_lengths", sql`coalesce(char_length(${t.delivery}), 0) <= 500 and coalesce(char_length(${t.pronunciation}), 0) <= 500`),
+  check("dialogue_lines_measured", sql`${t.measuredDurationMs} is null or ${t.measuredDurationMs} between 100 and 120000`),
+]);
+
+/** Historique d'un plan : instantané complet après chaque modification (ajout seul). */
+export const shotRevisions = pgTable("shot_revisions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  shotId: uuid("shot_id").notNull().references(() => shots.id, { onDelete: "restrict" }),
+  revision: integer("revision").notNull(),
+  reason: text("reason").notNull(),
+  snapshot: jsonb("snapshot").notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("shot_revisions_uq").on(t.shotId, t.revision)]);
+
 // ---------- Phase 4.1 : Provider Hub (fournisseurs IA, identifiants chiffrés, catalogue) ----------
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
@@ -727,6 +946,8 @@ export const generationRequests = pgTable("generation_requests", {
   projectId: uuid("project_id"),
   episodeId: uuid("episode_id").references(() => episodes.id, { onDelete: "restrict" }),
   sceneId: uuid("scene_id").references(() => scenes.id, { onDelete: "restrict" }),
+  /** Phase 4.7 — plan d'origine (la base garantit qu'il appartient à la scène de la demande). */
+  shotId: uuid("shot_id"),
   templateId: uuid("template_id").notNull(),
   templateVersionId: uuid("template_version_id").notNull(),
   adapterId: text("adapter_id").notNull(),
@@ -781,6 +1002,8 @@ export const generationRequests = pgTable("generation_requests", {
   finishedAt: ts("finished_at"),
 }, (t): PgTableExtraConfigValue[] => [
   uniqueIndex("generation_requests_idem_uq").on(t.ownerId, t.idempotencyKey),
+  index("generation_requests_shot_idx").on(t.shotId),
+  foreignKey({ name: "generation_requests_shot_same_scene_fk", columns: [t.shotId, t.sceneId], foreignColumns: [shots.id, shots.sceneId] }).onDelete("restrict"),
   uniqueIndex("generation_requests_id_owner_uq").on(t.id, t.ownerId),
   uniqueIndex("generation_requests_id_nature_uq").on(t.id, t.costNature),
   index("generation_requests_queue_idx").on(t.status, t.nextRunAt),

@@ -67,6 +67,26 @@ export const PROMPT_VARIABLES = [
   { name: "scene.title", label: "Titre de la scène", group: "Scène" },
   { name: "scene.description", label: "Description / action de la scène", group: "Scène" },
   { name: "scene.characters", label: "Personnages présents", group: "Scène" },
+  { name: "shot.title", label: "Titre du plan", group: "Plan" },
+  { name: "shot.description", label: "Description du plan", group: "Plan" },
+  { name: "shot.size", label: "Valeur de plan", group: "Plan" },
+  { name: "shot.camera_movement", label: "Mouvement de caméra", group: "Plan" },
+  { name: "shot.camera_height", label: "Hauteur de caméra", group: "Plan" },
+  { name: "shot.duration", label: "Durée du plan", group: "Plan" },
+  { name: "shot.characters", label: "Personnages du plan (position, tenue, expression)", group: "Plan" },
+  { name: "shot.action", label: "Déroulé du jeu (actions, regards, réactions, gestes…)", group: "Plan" },
+  { name: "shot.dialogue", label: "Répliques du plan", group: "Plan" },
+  { name: "shot.continuity", label: "Continuité (accessoires, marques, heure, météo)", group: "Plan" },
+  { name: "series.style", label: "Prompt de style de la série", group: "Bible artistique" },
+  { name: "series.style_family", label: "Famille de style", group: "Bible artistique" },
+  { name: "series.rendering", label: "Rendu et matières", group: "Bible artistique" },
+  { name: "series.palette", label: "Palette", group: "Bible artistique" },
+  { name: "series.lighting", label: "Lumière", group: "Bible artistique" },
+  { name: "series.camera_language", label: "Langage de caméra", group: "Bible artistique" },
+  { name: "series.character_design", label: "Design des personnages", group: "Bible artistique" },
+  { name: "series.environment_design", label: "Design des décors", group: "Bible artistique" },
+  { name: "series.forbidden", label: "Interdits de la série", group: "Bible artistique" },
+  { name: "series.aspect_ratio", label: "Format d'image", group: "Bible artistique" },
   { name: "project.name", label: "Nom du projet", group: "Projet" },
   { name: "project.description", label: "Description du projet", group: "Projet" },
 ] as const;
@@ -187,6 +207,8 @@ export const promptContextSchema = z.object({
   variantId: z.string().uuid().optional(),
   angleId: z.string().uuid().optional(),
   sceneId: z.string().uuid().optional(),
+  /** Phase 4.7 : plan (fixe la scène ; remplit shot.* et la bible figée du plan verrouillé). */
+  shotId: z.string().uuid().optional(),
   projectId: z.string().uuid().optional(),
   inputs: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), z.string().max(5000))
     .refine((o) => Object.keys(o).length <= 50, "50 saisies maximum").default({}),
@@ -205,7 +227,7 @@ export interface PromptTemplateInfo {
   archivedAt: string | null; createdAt: string; updatedAt: string; currentVersion: PromptVersionInfo | null; versionCount: number;
 }
 export interface PromptPreviewReference {
-  owner: "character" | "environment" | "scene"; referenceId: string; label: string | null; kind: string;
+  owner: "character" | "environment" | "scene" | "series"; referenceId: string; label: string | null; kind: string;
   versionId: string; assetId: string; assetVersion: number;
 }
 export interface PromptPreviewResult {
@@ -213,5 +235,5 @@ export interface PromptPreviewResult {
   complete: boolean; references: PromptPreviewReference[];
   model: null | { ref: string; label: string; simulated: boolean; acceptsImageRefs: number; referencesSent: number; referencesNotSent: number };
   warnings: string[];
-  context: { characterId: string | null; environmentId: string | null; sceneId: string | null; projectId: string | null };
+  context: { characterId: string | null; environmentId: string | null; sceneId: string | null; shotId: string | null; projectId: string | null };
 }

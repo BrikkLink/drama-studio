@@ -67,7 +67,8 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     // Cible du budget : épisode (scène ou choix explicite) et projet.
     let projectId = preview.context.projectId;
     let episodeId: string | null = null;
-    if (input.sceneId) episodeId = (await ownedScene(db, userId, input.sceneId)).scene.episodeId;
+    const sceneId = preview.context.sceneId;
+    if (sceneId) episodeId = (await ownedScene(db, userId, sceneId)).scene.episodeId;
     if (input.episodeId) {
       const ep = await ownedEpisode(db, userId, input.episodeId);
       if (episodeId && episodeId !== input.episodeId) throw badRequest("context_conflict", "L'épisode ne correspond pas à celui de la scène");
@@ -119,14 +120,17 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     void voiceVersionId;
     const estimate = adapter.estimate({ modelId, prompt: preview.text, params });
     // Mode « texte » : aucune image de référence n'est envoyée. Mode « image » : il en faut une (validée).
-    const allRefs = preview.model ? preview.references.slice(0, preview.model.referencesSent) : [];
+    // Phase 4.7 : une référence de STYLE (bible) n'est jamais une image de départ vidéo.
+    const usable = spec?.kind === "video" ? preview.references.filter((r) => r.owner !== "series") : preview.references;
+    const allRefs = preview.model ? usable.slice(0, preview.model.referencesSent) : [];
     const refs = input.video?.video_mode === "text" ? [] : allRefs;
     if (input.video?.video_mode === "image" && refs.length === 0) {
       throw badRequest("no_start_image", "Aucune image de référence validée à utiliser comme image de départ (personnage, décor ou scène)");
     }
-    const refVersionIds = refs.length ? (await db.select({ id: assetVersions.id, assetId: assetVersions.assetId, version: assetVersions.version })
-      .from(assetVersions).where(inArray(assetVersions.assetId, refs.map((r) => r.assetId))))
-      .filter((v) => refs.some((r) => r.assetId === v.assetId && r.assetVersion === v.version)).map((v) => v.id) : [];
+    // Ordre conservé : celui des références (identité d'abord). Correctif 4.7 : l'ordre suivait auparavant celui de la base.
+    const found = refs.length ? await db.select({ id: assetVersions.id, assetId: assetVersions.assetId, version: assetVersions.version })
+      .from(assetVersions).where(inArray(assetVersions.assetId, refs.map((r) => r.assetId))) : [];
+    const refVersionIds = [...new Set(refs.map((r) => found.find((v) => v.assetId === r.assetId && v.version === r.assetVersion)?.id).filter((x): x is string => Boolean(x)))];
     return { template, version, preview, adapter, adapterId, modelId, nature, estimate, projectId, episodeId, refVersionIds, params, refs };
   }
 
@@ -146,7 +150,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
         id: r.id, status: r.status, kind: r.kind, adapterId: r.adapterId, modelId: r.modelId, simulated: r.costNature === "simulated",
         templateId: r.templateId, templateName: tpls.find((t) => t.id === r.templateId)?.name ?? null,
         templateVersion: vers.find((v) => v.id === r.templateVersionId)?.version ?? null,
-        projectId: r.projectId, episodeId: r.episodeId, sceneId: r.sceneId, prompt: r.renderedPrompt,
+        projectId: r.projectId, episodeId: r.episodeId, sceneId: r.sceneId, shotId: r.shotId, prompt: r.renderedPrompt,
         attemptCount: r.attemptCount, maxAttempts: r.maxAttempts, nextRunAt: r.nextRunAt.toISOString(), deadlineAt: r.deadlineAt.toISOString(),
         cancelRequested: Boolean(r.cancelRequestedAt), lastErrorCode: r.lastErrorCode, lastErrorMessage: r.lastErrorMessage, budgetOverride: r.budgetOverride,
         video: r.kind === "video" ? pickVideo(r.params as Record<string, unknown>) : null,
@@ -259,7 +263,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
       }
       await setActor(tx, exceeded.length ? "création avec dépassement de budget confirmé" : "création");
       const [r] = await tx.insert(generationRequests).values({
-        ownerId: user.id, projectId: p.projectId, episodeId: p.episodeId, sceneId: rest.sceneId ?? null,
+        ownerId: user.id, projectId: p.projectId, episodeId: p.episodeId, sceneId: p.preview.context.sceneId, shotId: p.preview.context.shotId,
         templateId: p.template.id, templateVersionId: p.version.id, adapterId: p.adapterId, modelId: p.modelId, kind: p.adapter.manifest.models.find((m) => m.id === p.modelId)!.kind,
         renderedPrompt: p.preview.text, params: p.params, context: { ...p.preview.context, outfitId: rest.outfitId ?? null, expressionId: rest.expressionId ?? null, variantId: rest.variantId ?? null, angleId: rest.angleId ?? null, inputs: rest.inputs },
         referenceAssetVersionIds: p.refVersionIds, costNature: p.nature, idempotencyKey, requestHash,
@@ -294,7 +298,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     const user = currentUser(req);
     const q = z.object({
       status: z.enum(GENERATION_STATUSES).optional(), projectId: z.string().uuid().optional(), episodeId: z.string().uuid().optional(),
-      templateId: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(200).default(50),
+      templateId: z.string().uuid().optional(), shotId: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(200).default(50),
     }).parse(req.query);
     const rows = await db.select().from(generationRequests).where(and(
       eq(generationRequests.ownerId, user.id),
@@ -302,6 +306,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
       q.projectId ? eq(generationRequests.projectId, q.projectId) : undefined,
       q.episodeId ? eq(generationRequests.episodeId, q.episodeId) : undefined,
       q.templateId ? eq(generationRequests.templateId, q.templateId) : undefined,
+      q.shotId ? eq(generationRequests.shotId, q.shotId) : undefined,
     )).orderBy(desc(generationRequests.createdAt)).limit(q.limit);
     return { items: await info(rows) };
   });

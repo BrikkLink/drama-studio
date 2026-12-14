@@ -3,7 +3,7 @@
 Studio personnel de production audiovisuelle assistée par IA (mini-séries, films courts, contenus verticaux).
 100 % cloud, piloté depuis un smartphone (PWA installable).
 
-**Statut : Phase 4.6 — voix : architecture indépendante du moteur (Kokoro et Piper déclarés, licences vérifiées voix par voix), fiche vocale versionnée et protégée ; testée avec un faux exécutable (aucun modèle réel), en attente de validation avant la 4.7.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Statut : Phase 4.7 — mise en scène (bible artistique multi-styles, plans, jeu des personnages, répliques à voix figée, continuité, recette à blanc, export JSON), tout simulé ; en attente de validation avant la 4.8.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Ce qui fonctionne aujourd'hui
 - Compte administrateur (le 1er inscrit), connexion par session sécurisée
@@ -19,6 +19,7 @@ Studio personnel de production audiovisuelle assistée par IA (mini-séries, fil
 - Vidéo PixVerse (désactivée, faux serveur uniquement) : 9:16 / 16:9 / carré, durée, résolution, départ depuis le texte ou depuis l'image de référence validée d'un personnage ; options vidéo neutres pour pouvoir changer de fournisseur
 - Annulation suivie jusqu'au bout (même chez un fournisseur qui ne sait pas annuler) et remboursements comptés seulement une fois confirmés
 - Fiche vocale versionnée : chaque personnage garde la même voix sur tous les épisodes ; licences de chaque voix affichées
+- Mise en scène : bible artistique de chaque série (plusieurs styles possibles), plans avec caméra et durée, jeu pas à pas (actions, regards, réactions, gestes, expressions, répliques), continuité contrôlée, plans verrouillables, export JSON du storyboard
 - Une seule application responsive : téléphone (S26) et Chrome sur PC
 - Dashboard avec chiffres réels uniquement
 
@@ -31,3 +32,4 @@ Voir [DEVELOPMENT.md](DEVELOPMENT.md).
 - [API.md](API.md) — routes
 - [CHANGELOG.md](CHANGELOG.md)
 - [docs/RECOVERY.md](docs/RECOVERY.md) — sauvegardes, restauration, clés maîtresses
+- [docs/ROADMAP_PRODUCTION.md](docs/ROADMAP_PRODUCTION.md) — feuille de route de production audiovisuelle

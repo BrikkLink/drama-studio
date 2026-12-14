@@ -78,6 +78,13 @@
       "when": 1797268187562,
       "tag": "0010_voice_versions",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797269903320,
+      "tag": "0011_shots_art_direction",
+      "breakpoints": true
     }
   ]
 }

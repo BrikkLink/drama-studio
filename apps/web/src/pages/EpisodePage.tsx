@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { Archive, ArrowDown, ArrowLeft, ArrowUp, Camera, Image as ImageIcon, Map as MapIcon, Pencil, Plus, Users, X } from "lucide-react";
 import { api, errorMessage, fileUrl } from "../lib/api";
 import { Area, ErrorText, Field, Sheet, formText } from "../components/ui";
+import { EpisodeStoryboardTools, ScenePlans } from "../components/storyboard";
 
 interface SceneRef { id: string; label: string; note: string | null; characterReferenceId: string | null; environmentReferenceId: string | null; image: { assetId: string; version: number } | null }
 interface Scene {
@@ -61,6 +62,7 @@ export function EpisodePage() {
       <h1 className="text-2xl font-bold">S{data.seasonNumber}E{data.episode.number} · {data.episode.title}</h1>
       {data.episode.synopsis && <p className="mt-1 text-muted">{data.episode.synopsis}</p>}
       <div className="my-4"><ErrorText error={error} /></div>
+      <EpisodeStoryboardTools episodeId={id} />
 
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Séquences et scènes</h2>
@@ -131,6 +133,7 @@ export function EpisodePage() {
                       ))}
                     </ul>
                   )}
+                  <ScenePlans sceneId={sc.id} />
                 </li>
               ))}
             </ol>

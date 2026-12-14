@@ -214,7 +214,7 @@ describe("aperçu : injection automatique des fiches", () => {
     const res = await call(A, "POST", `/api/prompts/${ids.tpl}/preview`, { sceneId: ids.scene, outfitId: ids.outfit, expressionId: ids.expr, inputs: { style: "film noir" } });
     expect(res.statusCode).toBe(200);
     const p = res.json().preview;
-    expect(p.context).toEqual({ characterId: ids.char, environmentId: ids.env, sceneId: ids.scene, projectId: ids.project });
+    expect(p.context).toEqual({ characterId: ids.char, environmentId: ids.env, sceneId: ids.scene, shotId: null, projectId: ids.project });
     expect(p.text).toContain("Portrait de Yasmine (28 ans), femme aux yeux verts, cheveux bouclés noirs.");
     expect(p.text).toContain("Tenue : Tenue de serveuse, tablier bordeaux, chaussures : baskets blanches.");
     expect(p.text).toContain("Expression : Sourire en coin : malicieuse.");

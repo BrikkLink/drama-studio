@@ -18,6 +18,7 @@ Base **dédiée** avec un **rôle dédié** (jamais le rôle de production), vid
 sudo -u postgres psql -c "CREATE ROLE drama_test LOGIN PASSWORD '…'" -c "CREATE DATABASE drama_studio_test OWNER drama_test"
 TEST_DATABASE_URL=postgresql://drama_test:…@localhost:5432/drama_studio_test pnpm --filter @drama/backend test
 ```
+Dans l'environnement de travail, l'adresse est gardée hors du dépôt dans `/home/claude/.drama-test.env` (droits 600), lue par `tests/e2e/dev-stack.sh` : `. /home/claude/.drama-test.env` avant de lancer les tests. Si le mot de passe du rôle de test change, mettre à jour ce seul fichier.
 Les tests utilisent la vraie base, le vrai stockage disque et le vrai ffprobe (aucun mock).
 ⚠️ Ne jamais utiliser `REASSIGN OWNED` pour préparer ce rôle : la commande transfère aussi les bases partagées.
 
@@ -84,3 +85,7 @@ Tests : `generations.test.ts` (moteur, arrêts simulés à 7 points), `restart.t
 - `tests/e2e/dev-stack.sh` le configure pour Kokoro et Piper (`VOICE_TIMEOUT_SEC=1`).
 - Tests : `voice.test.ts` (26), `tests/e2e/voice.py` (téléphone + PC). Liste de tous les parcours : `tests/e2e/run_all.sh`.
 - **Interdit en 4.6** : télécharger, installer ou exécuter un vrai modèle vocal.
+
+## Phase 4.7 — mise en scène
+- Tests : `apps/backend/test/staging.test.ts` (31), `tests/e2e/storyboard.py` (téléphone + PC, téléchargement de l'export JSON vérifié).
+- Aucun modèle, aucun réseau : la recette est calculée à blanc ; la seule génération du test passe par l'adaptateur simulé.

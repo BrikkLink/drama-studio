@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { ArrowLeft, Plus, UserPlus, X } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
 import { Area, ErrorText, Field, Sheet, formText } from "../components/ui";
+import { ArtDirectionPanel } from "../components/ArtDirectionPanel";
 
 interface Episode { id: string; number: number; title: string; synopsis: string | null; cast: Array<{ characterId: string; name: string; role: string | null }> }
 interface Season { id: string; number: number; title: string | null; episodes: Episode[] }
@@ -44,6 +45,7 @@ export function ProjectPage() {
       <h1 className="text-2xl font-bold">{data.project.name}</h1>
       {data.project.description && <p className="mt-1 text-muted">{data.project.description}</p>}
       <div className="my-4"><ErrorText error={error} /></div>
+      <ArtDirectionPanel projectId={id} />
 
       <section className="card mb-4 space-y-3">
         <h2 className="font-semibold">Personnages du projet</h2>

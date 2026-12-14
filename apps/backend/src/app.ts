@@ -23,6 +23,8 @@ import { projectRoutes } from "./routes/projects.js";
 import { providerRoutes } from "./routes/providers.js";
 import { promptRoutes } from "./routes/prompts.js";
 import { generationRoutes } from "./routes/generations.js";
+import { artDirectionRoutes } from "./routes/art-directions.js";
+import { shotRoutes } from "./routes/shots.js";
 import type { GenerationEngine } from "./lib/engine.js";
 import { createEngine, createRuntime } from "./lib/runtime.js";
 import { syncCatalog, type ProvidersContext } from "./lib/providers.js";
@@ -39,6 +41,21 @@ declare module "fastify" {
     routeList: Array<{ method: string; url: string }>;
   }
 }
+
+/** Garde-fous de la base (déclencheurs) traduits en refus 409 lisibles. */
+const GUARD_MESSAGES: Record<string, string> = {
+  shots_locked_frozen: "Plan verrouillé : déverrouille-le d'abord",
+  shots_lock_validated: "Un plan se verrouille sur une bible validée",
+  art_direction_versions_frozen: "Version de bible figée : crée une nouvelle version",
+  art_directions_current_validated: "La bible en service doit être une version validée",
+  art_direction_references_frozen: "Version de bible figée : ses références ne changent plus",
+  dialogue_lines_voice_validated: "La voix d'une réplique doit être une version validée du personnage",
+  dialogue_lines_beat_kind: "Retire d'abord la réplique de ce temps de jeu",
+  character_voice_versions_frozen: "Version de voix figée",
+  character_voices_current_validated: "La voix en service doit être une version validée",
+  character_voices_locked: "Voix validée : ses réglages ne se modifient plus",
+};
+const GUARD_CONSTRAINTS = new Set(Object.keys(GUARD_MESSAGES));
 
 /** Chemins masqués dans tous les journaux : secrets, mots de passe, cookies, clés API. */
 export const REDACT_PATHS = [
@@ -117,6 +134,11 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
       return reply.code(err.statusCode).send({ error: err.code, message: err.message,
         ...(extra.missing ? { missing: extra.missing } : {}), ...(extra.budgets ? { budgets: extra.budgets } : {}) });
     }
+    // Phase 4.7 : un garde-fou de la base (version figée, plan verrouillé…) devient un refus clair, jamais une erreur 500.
+    const pgErr = ((err as { cause?: unknown }).cause ?? err) as { code?: string; constraint?: string };
+    if (pgErr.code === "23514" && pgErr.constraint && GUARD_CONSTRAINTS.has(pgErr.constraint)) {
+      return reply.code(409).send({ error: pgErr.constraint, message: GUARD_MESSAGES[pgErr.constraint] ?? "Opération refusée : élément protégé" });
+    }
     const status = (err as FastifyError).statusCode ?? 500;
     if (status === 413 || (err as FastifyError).code === "FST_REQ_FILE_TOO_LARGE") {
       return reply.code(413).send({ error: "too_large", message: "Fichier trop volumineux" });
@@ -144,6 +166,8 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   await app.register(async (s) => providerRoutes(s, ctx));
   await app.register(async (s) => promptRoutes(s, ctx));
   await app.register(async (s) => generationRoutes(s, ctx));
+  await app.register(async (s) => artDirectionRoutes(s, ctx));
+  await app.register(async (s) => shotRoutes(s, ctx));
 
   // Moteur de génération : démarré avec le serveur, arrêté proprement (étape en cours terminée) à la fermeture.
   app.decorate("dramaContext", ctx);

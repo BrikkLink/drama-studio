@@ -8,7 +8,7 @@ import { z } from "zod";
 import {
   and, asc, characterProjects, characterReferences, characters, environmentCameraAngles, environmentProjects,
   environmentVariants, environments, episodeCharacters, episodeEnvironments, eq, inArray, isNull,
-  max, sceneCharacters, sceneReferences, scenes, sequences, sql, type Database,
+  max, sceneCharacters, sceneReferences, scenes, sequences, shotCharacters, shots, sql, type Database,
 } from "@drama/database";
 import {
   episodeEnvironmentSchema, orderSchema, sceneCharacterSchema, sceneCreateSchema, sceneReferenceSchema,
@@ -229,6 +229,9 @@ export async function sceneRoutes(app: FastifyInstance, { db }: AppContext) {
       const [pinned] = await db.select({ id: sceneReferences.id }).from(sceneReferences)
         .where(and(eq(sceneReferences.sceneId, id), sql`${sceneReferences.environmentReferenceId} is not null`)).limit(1);
       if (pinned) throw new HttpError(409, "has_environment_references", "Retire d'abord les références du décor épinglées sur cette scène.");
+      // Phase 4.7 : les angles choisis dans les plans appartiennent à l'ancien décor.
+      const [angled] = await db.select({ id: shots.id }).from(shots).where(and(eq(shots.sceneId, id), sql`${shots.cameraAngleId} is not null`)).limit(1);
+      if (angled) throw new HttpError(409, "shots_use_angles", "Des plans de cette scène utilisent un angle de l'ancien décor : retire d'abord ces angles.");
     }
     let sequenceId = scene.sequenceId;
     if (input.sequenceId && input.sequenceId !== scene.sequenceId) {
@@ -307,6 +310,10 @@ export async function sceneRoutes(app: FastifyInstance, { db }: AppContext) {
       .innerJoin(characterReferences, eq(characterReferences.id, sceneReferences.characterReferenceId))
       .where(and(eq(sceneReferences.sceneId, id), eq(characterReferences.characterId, characterId))).limit(1);
     if (pinned) throw new HttpError(409, "has_character_references", "Retire d'abord les références de ce personnage épinglées sur la scène.");
+    // Phase 4.7 : un personnage présent dans un plan (même archivé) reste dans la scène.
+    const [inShot] = await db.select({ id: shotCharacters.shotId }).from(shotCharacters)
+      .where(and(eq(shotCharacters.sceneId, id), eq(shotCharacters.characterId, characterId))).limit(1);
+    if (inShot) throw new HttpError(409, "in_shots", "Ce personnage figure dans des plans de la scène : retire-le d'abord de ces plans.");
     const res = await db.delete(sceneCharacters).where(and(eq(sceneCharacters.sceneId, id), eq(sceneCharacters.characterId, characterId))).returning();
     if (!res.length) throw notFound("Ce personnage n'est pas dans la scène");
     await log(req, "scene.character_remove", scene.episodeId, { sceneId: id, characterId });

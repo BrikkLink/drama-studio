@@ -147,8 +147,23 @@ Vérifiée :
 - copie de la production simulée 0001 → 0010 le 14/12/2026 : empreinte identique, 2ᵉ exécution sans effet, production intacte, copie supprimée ;
 - `drizzle-kit generate` : aucune différence.
 
+## Phase 4.7 (migration 0011)
+- Types : `art_style_family`, `shot_size`, `camera_movement`, `camera_height`, `shot_transition`, `shot_status`, `beat_kind`, `beat_timing`, `body_region`, `screen_position`, `lip_sync_mode`.
+- `art_directions` (projet, nom, principale — unique par projet —, version en service) ; déclencheur : version en service = version validée, jamais retirée.
+- `art_direction_versions` (famille de style, prompt de style, rendu, palette, lumière, langage de caméra, design personnages / décors, interdits, format) ; déclencheur : jamais supprimée, figée hors brouillon.
+- `art_direction_references` (fichier de l'Asset Vault) ; modifiable seulement tant que la version est en brouillon.
+- `shots` (scène + épisode en clé composée, caméra, durée 0,5–120 s, transition, moment, météo, statut, révision, bible figée) ; CHECK verrou ⇔ date + bible ; déclencheur : plan verrouillé figé, verrou sur version validée.
+- `shot_characters` : `(scene_id, character_id)` → `scene_characters` ; tenue et expression du MÊME personnage (clés composées).
+- `shot_beats` : personnage et cible → `shot_characters` du plan ; expression du personnage ; CHECK personnage obligatoire sauf pause / caméra, cible ≠ personnage, intensité 1–5, durée 0,1–60 s.
+- `dialogue_lines` : `(beat_id, shot_id, character_id)` → `shot_beats` ; `(voice_version_id, character_id)` → `character_voice_versions` ; déclencheurs : temps de jeu « line », voix validée.
+- `shot_revisions` : ajout seul (instantané JSON).
+- Déclencheur commun : aucune modification des personnages, temps de jeu et répliques d'un plan verrouillé.
+- Ajouts sur l'existant : `generation_requests.shot_id` (NULL ; `(shot_id, scene_id)` → `shots`) ; index unique `(id, character_id)` sur `character_voice_versions`.
+
+Vérifiée : base vide → 0011 ; bases en 0003 et 0006 remplies → 0011 ; copie de la production simulée 0001 → 0011 le 14/12/2026 (empreinte identique, 2ᵉ exécution sans effet, production intacte, copie supprimée) ; `drizzle-kit generate` : aucune différence.
+
 ## Tables prévues (phases suivantes)
-shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
+asset_tags, collections, collection_items, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 
 ## Commandes
 ```bash

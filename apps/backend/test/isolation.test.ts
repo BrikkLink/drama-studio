@@ -138,6 +138,38 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "POST /api/costs/:id/refund": { url: `/api/costs/${a.cost}/refund`, body: { decision: "refused" } },
     "PATCH /api/budgets/:id": { url: `/api/budgets/${a.budget}`, body: { limitAmount: 999 } },
     "POST /api/budgets/:id/archive": { url: `/api/budgets/${a.budget}/archive` },
+    // ---- Mise en scène (phase 4.7)
+    "GET /api/projects/:id/art-directions": { url: `/api/projects/${a.project}/art-directions` },
+    "POST /api/projects/:id/art-directions": { url: `/api/projects/${a.project}/art-directions`, body: { name: "x", styleFamily: "anime", stylePrompt: "x" } },
+    "GET /api/art-directions/:id": { url: `/api/art-directions/${a.artDirection}` },
+    "PATCH /api/art-directions/:id": { url: `/api/art-directions/${a.artDirection}`, body: { name: "Piratée" } },
+    "POST /api/art-directions/:id/archive": { url: `/api/art-directions/${a.artDirection}/archive` },
+    "POST /api/art-directions/:id/versions": { url: `/api/art-directions/${a.artDirection}/versions`, body: { styleFamily: "anime", stylePrompt: "x" } },
+    "PATCH /api/art-directions/:id/versions/:versionId": { url: `/api/art-directions/${a.artDirection}/versions/${a.adVersion}`, body: { stylePrompt: "piraté" } },
+    "POST /api/art-directions/:id/versions/:versionId/validate": { url: `/api/art-directions/${a.artDirection}/versions/${a.adVersion}/validate`, body: { makeCurrent: true } },
+    "POST /api/art-directions/:id/versions/:versionId/reject": { url: `/api/art-directions/${a.artDirection}/versions/${a.adVersion}/reject` },
+    "POST /api/art-directions/:id/current": { url: `/api/art-directions/${a.artDirection}/current`, body: { versionId: a.adVersion } },
+    "POST /api/art-directions/:id/versions/:versionId/references": { url: `/api/art-directions/${a.artDirection}/versions/${a.adVersion}/references`, body: { assetId: b.image } },
+    "POST /api/art-directions/:id/versions/:versionId/references/:referenceId/remove": { url: `/api/art-directions/${a.artDirection}/versions/${a.adVersion}/references/${a.adRef}/remove` },
+    "GET /api/scenes/:id/shots": { url: `/api/scenes/${a.scene}/shots` },
+    "POST /api/scenes/:id/shots": { url: `/api/scenes/${a.scene}/shots`, body: { title: "x" } },
+    "POST /api/scenes/:id/shots/order": { url: `/api/scenes/${a.scene}/shots/order`, body: { ids: [a.shot] } },
+    "GET /api/shots/:id": { url: `/api/shots/${a.shot}` },
+    "PATCH /api/shots/:id": { url: `/api/shots/${a.shot}`, body: { title: "Piraté" } },
+    "POST /api/shots/:id/archive": { url: `/api/shots/${a.shot}/archive` },
+    "POST /api/shots/:id/duplicate": { url: `/api/shots/${a.shot}/duplicate` },
+    "POST /api/shots/:id/lock": { url: `/api/shots/${a.shot}/lock` },
+    "POST /api/shots/:id/unlock": { url: `/api/shots/${a.shot}/unlock`, body: { confirm: true } },
+    "GET /api/shots/:id/revisions": { url: `/api/shots/${a.shot}/revisions` },
+    "POST /api/shots/:id/characters": { url: `/api/shots/${a.shot}/characters`, body: { characterId: a.character, screenPosition: "left" } },
+    "POST /api/shots/:id/characters/:characterId/remove": { url: `/api/shots/${a.shot}/characters/${a.character}/remove` },
+    "POST /api/shots/:id/beats": { url: `/api/shots/${a.shot}/beats`, body: { kind: "pause" } },
+    "PATCH /api/beats/:id": { url: `/api/beats/${a.beat}`, body: { intention: "piraté" } },
+    "POST /api/beats/:id/remove": { url: `/api/beats/${a.beat}/remove` },
+    "POST /api/shots/:id/beats/order": { url: `/api/shots/${a.shot}/beats/order`, body: { ids: [a.beat] } },
+    "GET /api/shots/:id/recipe": { url: `/api/shots/${a.shot}/recipe` },
+    "GET /api/episodes/:id/continuity": { url: `/api/episodes/${a.episode}/continuity` },
+    "GET /api/episodes/:id/storyboard": { url: `/api/episodes/${a.episode}/storyboard` },
   };
 }
 
@@ -197,6 +229,23 @@ function bodyAttacks(): Array<{ name: string; method: string; url: string; body:
     { name: "budget sur l'épisode de A", method: "POST", url: "/api/budgets", body: { scope: "episode", episodeId: a.episode, period: "month", nature: "real", limitAmount: 1 } },
     { name: "coûts du projet de A", method: "GET", url: `/api/costs/summary?projectId=${a.project}`, body: undefined },
     { name: "coûts de l'épisode de A", method: "GET", url: `/api/costs/summary?episodeId=${a.episode}`, body: undefined },
+    // Mise en scène (4.7) : B glisse les identifiants de A dans SES plans, SA bible, SES demandes.
+    { name: "mettre le personnage de A dans son plan", method: "POST", url: `/api/shots/${b.shot}/characters`, body: { characterId: a.character } },
+    { name: "habiller son personnage avec la tenue de A", method: "POST", url: `/api/shots/${b.shot}/characters`, body: { characterId: b.character, outfitId: a.outfit } },
+    { name: "jeu de son plan avec le personnage de A", method: "POST", url: `/api/shots/${b.shot}/beats`, body: { kind: "action", characterId: a.character, description: "x" } },
+    { name: "expression de A dans son jeu", method: "POST", url: `/api/shots/${b.shot}/beats`, body: { kind: "expression", characterId: b.character, expressionId: a.expression } },
+    { name: "insérer après un temps de jeu de A", method: "POST", url: `/api/shots/${b.shot}/beats`, body: { kind: "pause", afterBeatId: a.beat } },
+    { name: "réordonner avec un temps de jeu de A", method: "POST", url: `/api/shots/${b.shot}/beats/order`, body: { ids: [b.beat, a.beat] } },
+    { name: "réordonner avec un plan de A", method: "POST", url: `/api/scenes/${b.scene}/shots/order`, body: { ids: [b.shot, a.shot] } },
+    { name: "plan avec l'angle de A", method: "POST", url: `/api/scenes/${b.scene}/shots`, body: { title: "x", cameraAngleId: a.angle } },
+    { name: "plan modifié avec l'angle de A", method: "PATCH", url: `/api/shots/${b.shot}`, body: { cameraAngleId: a.angle } },
+    { name: "référence de style avec l'image de A", method: "POST", url: `/api/art-directions/${b.artDirection}/versions/${b.adVersion}/references`, body: { assetId: a.image } },
+    { name: "mettre en service une version de bible de A", method: "POST", url: `/api/art-directions/${b.artDirection}/current`, body: { versionId: a.adVersion } },
+    { name: "valider une version de A via sa bible", method: "POST", url: `/api/art-directions/${b.artDirection}/versions/${a.adVersion}/validate`, body: { makeCurrent: true } },
+    { name: "version basée sur une version de A", method: "POST", url: `/api/art-directions/${b.artDirection}/versions`, body: { styleFamily: "anime", stylePrompt: "x", basedOnVersionId: a.adVersion } },
+    { name: "retirer une référence de style de A via sa bible", method: "POST", url: `/api/art-directions/${b.artDirection}/versions/${b.adVersion}/references/${a.adRef}/remove`, body: {} },
+    { name: "aperçu avec le plan de A", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { shotId: a.shot } },
+    { name: "génération depuis le plan de A", method: "POST", url: "/api/generations", body: { templateId: b.genPrompt, model: "simulated-image/image-free", shotId: a.shot, idempotencyKey: "attaque-0006" } },
   ];
 }
 
@@ -216,6 +265,9 @@ async function snapshotA() {
     prompt: await get(`/api/prompts/${a.prompt}`),
     generation: await get(`/api/generations/${a.generation}`),
     budgets: await get("/api/budgets"),
+    artDirections: await get(`/api/projects/${a.project}/art-directions`),
+    shot: await get(`/api/shots/${a.shot}`),
+    shotRevisions: await get(`/api/shots/${a.shot}/revisions`),
   });
 }
 
@@ -267,6 +319,14 @@ beforeAll(async () => {
     store.generation = gen.json().generation.id;
     store.cost = (await call(cookie, "GET", `/api/generations/${store.generation}`)).json().generation.costs[0].id;
     store.budget = (await call(cookie, "POST", "/api/budgets", { scope: "project", projectId: store.project, period: "month", nature: "simulated", limitAmount: 50 })).json().budget.id;
+    // Phase 4.7 : bible artistique, plan, personnage du plan, temps de jeu et réplique.
+    const ad = (await call(cookie, "POST", `/api/projects/${store.project}/art-directions`, { name: `Bible ${who}`, styleFamily: "3d_toon", stylePrompt: `Style ${who}` })).json().artDirection;
+    store.artDirection = ad.id;
+    store.adVersion = ad.versions[0].id;
+    store.adRef = (await call(cookie, "POST", `/api/art-directions/${ad.id}/versions/${store.adVersion}/references`, { assetId: store.image })).json().artDirection.versions[0].references[0].id;
+    store.shot = (await call(cookie, "POST", `/api/scenes/${store.scene}/shots`, { title: `Plan ${who}` })).json().shot.id;
+    await call(cookie, "POST", `/api/shots/${store.shot}/characters`, { characterId: store.character });
+    store.beat = (await call(cookie, "POST", `/api/shots/${store.shot}/beats`, { kind: "line", characterId: store.character, line: { text: `Réplique de ${who}` } })).json().beatId;
   }
   // Passkey de A, insérée directement (la création réelle exige un authentificateur, testée en E2E).
   a.passkey = "cGFzc2tleS1kZS1h";

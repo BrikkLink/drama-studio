@@ -42,7 +42,9 @@ async function fingerprints(names: string[]) {
 }
 
 const NEW_TABLES = ["budget_overrides", "budgets", "character_voice_versions", "cost_records", "generation_attempts", "generation_events", "generation_requests", "generation_results",
-  "prompt_template_versions", "prompt_templates", "provider_accounts", "provider_credentials", "provider_models", "refund_records"].sort();
+  "prompt_template_versions", "prompt_templates", "provider_accounts", "provider_credentials", "provider_models", "refund_records",
+  // 0011 (phase 4.7) : mise en scène.
+  "art_directions", "art_direction_versions", "art_direction_references", "shots", "shot_characters", "shot_beats", "dialogue_lines", "shot_revisions"].sort();
 
 describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
   let before: Awaited<ReturnType<typeof fingerprints>>;
@@ -98,6 +100,12 @@ describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
     expect(v).toMatchObject({ current_version_id: null, provider: "ancien" });
     await pool.query("update character_voices set tone = 'posé' where id = $1", [v.id]);
     await pool.query("update character_voices set tone = 'calme' where id = $1", [v.id]);
+    // 0011 : les scènes existantes restent modifiables et peuvent recevoir des plans ; aucune donnée existante n'en dépend.
+    const sc = (await pool.query("select id, episode_id from scenes limit 1")).rows[0];
+    if (sc) {
+      await pool.query("insert into shots (scene_id, episode_id, position, title) values ($1, $2, 1, 'Plan après migration')", [sc.id, sc.episode_id]);
+      expect((await pool.query("select count(*)::int as n from shots")).rows[0].n).toBe(1);
+    }
   });
 
   it("rejouer les migrations ne change rien (idempotent)", async () => {

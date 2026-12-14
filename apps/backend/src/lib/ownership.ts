@@ -1,5 +1,5 @@
 import {
-  and, assetVersions, assets, characters, desc, environments, episodes, eq, isNull, projects, scenes, seasons, sequences,
+  and, assetVersions, assets, characters, desc, environments, episodes, eq, isNull, projects, scenes, seasons, sequences, shots,
   type Database,
 } from "@drama/database";
 import type { MediaKind } from "@drama/shared";
@@ -71,5 +71,16 @@ export async function ownedScene(db: Database, userId: string, sceneId: string) 
     .where(and(eq(scenes.id, sceneId), eq(projects.ownerId, userId), isNull(scenes.archivedAt), isNull(sequences.archivedAt), isNull(episodes.archivedAt), isNull(projects.archivedAt)))
     .limit(1);
   if (!row) throw notFound("Scène introuvable");
+  return row;
+}
+
+/** Plan actif d'une scène active du compte. */
+export async function ownedShot(db: Database, userId: string, shotId: string, opts: { allowArchived?: boolean } = {}) {
+  const [row] = await db.select({ shot: shots, scene: scenes, projectId: seasons.projectId })
+    .from(shots).innerJoin(scenes, eq(scenes.id, shots.sceneId)).innerJoin(sequences, eq(sequences.id, scenes.sequenceId))
+    .innerJoin(episodes, eq(episodes.id, scenes.episodeId)).innerJoin(seasons, eq(seasons.id, episodes.seasonId)).innerJoin(projects, eq(projects.id, seasons.projectId))
+    .where(and(eq(shots.id, shotId), eq(projects.ownerId, userId), isNull(scenes.archivedAt), isNull(sequences.archivedAt), isNull(episodes.archivedAt), isNull(projects.archivedAt)))
+    .limit(1);
+  if (!row || (row.shot.archivedAt && !opts.allowArchived)) throw notFound("Plan introuvable");
   return row;
 }

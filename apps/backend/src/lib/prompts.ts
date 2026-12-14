@@ -19,7 +19,8 @@ import {
 } from "@drama/shared";
 import type { z } from "zod";
 import { HttpError, badRequest, notFound } from "./errors.js";
-import { ownedCharacter, ownedEnvironment, ownedProject, ownedScene } from "./ownership.js";
+import { ownedCharacter, ownedEnvironment, ownedProject, ownedScene, ownedShot } from "./ownership.js";
+import { loadShots, resolveBible, seriesValues, shotValues } from "./staging.js";
 
 type TemplateRow = typeof promptTemplates.$inferSelect;
 type VersionRow = typeof promptTemplateVersions.$inferSelect;
@@ -138,12 +139,22 @@ export async function resolveContext(db: Database, userId: string, ctx: PromptCo
   let variantId = ctx.variantId ?? null;
   let angleId = ctx.angleId ?? null;
   let projectId = ctx.projectId ?? null;
+  let sceneId = ctx.sceneId ?? null;
+  let outfitId = ctx.outfitId ?? null;
+  let expressionId = ctx.expressionId ?? null;
   const conflict = (what: string) => badRequest("context_conflict", `${what} ne correspond pas à celui de la scène`);
+
+  // --- plan (phase 4.7) : fixe la scène ; ses personnages, tenues et expressions priment
+  const shot = ctx.shotId ? (await loadShots(db, [(await ownedShot(db, userId, ctx.shotId)).shot.id]))[0]! : null;
+  if (shot) {
+    if (sceneId && sceneId !== shot.sceneId) throw badRequest("context_conflict", "La scène ne correspond pas à celle du plan");
+    sceneId = shot.sceneId;
+  }
 
   // --- scène (fixe décor, variante, angle, projet ; fournit les personnages présents)
   let sceneCast: Array<{ id: string; name: string }> = [];
-  if (ctx.sceneId) {
-    const { scene, projectId: sp } = await ownedScene(db, userId, ctx.sceneId);
+  if (sceneId) {
+    const { scene, projectId: sp } = await ownedScene(db, userId, sceneId);
     if (projectId && projectId !== sp) throw conflict("Le projet");
     projectId = sp;
     if (scene.environmentId) { if (environmentId && environmentId !== scene.environmentId) throw conflict("Le décor"); environmentId = scene.environmentId; }
@@ -153,15 +164,24 @@ export async function resolveContext(db: Database, userId: string, ctx: PromptCo
       select c.id, c.name from scene_characters sc join characters c on c.id = sc.character_id
       where sc.scene_id = ${scene.id} order by c.name`)).rows;
     if (characterId && !sceneCast.some((c) => c.id === characterId)) throw badRequest("character_not_in_scene", "Ce personnage n'est pas dans la scène");
-    if (!characterId && sceneCast.length === 1) characterId = sceneCast[0]!.id;
-    if (!characterId && sceneCast.length > 1) warnings.push("Plusieurs personnages dans la scène : choisis celui du prompt");
+    if (!shot && !characterId && sceneCast.length === 1) characterId = sceneCast[0]!.id;
+    if (!shot && !characterId && sceneCast.length > 1) warnings.push("Plusieurs personnages dans la scène : choisis celui du prompt");
     values["scene.title"] = txt(scene.title);
     values["scene.description"] = txt(scene.description);
     values["scene.characters"] = join(sceneCast.map((c) => c.name));
   }
 
+  if (shot) {
+    if (characterId && !shot.characters.some((c) => c.characterId === characterId)) throw badRequest("character_not_in_shot", "Ce personnage n'est pas dans le plan");
+    if (!characterId && shot.characters.length === 1) characterId = shot.characters[0]!.characterId;
+    if (!characterId && shot.characters.length > 1) warnings.push("Plusieurs personnages dans le plan : choisis celui du prompt");
+    const sc = shot.characters.find((c) => c.characterId === characterId);
+    if (sc) { outfitId = outfitId ?? sc.outfitId; expressionId = expressionId ?? sc.expressionId; }
+    Object.assign(values, shotValues(shot));
+  }
+
   // --- personnage, tenue, expression
-  if ((ctx.outfitId || ctx.expressionId) && !characterId) throw badRequest("context_incomplete", "Une tenue ou une expression demande un personnage");
+  if ((outfitId || expressionId) && !characterId) throw badRequest("context_incomplete", "Une tenue ou une expression demande un personnage");
   if (characterId) {
     const c = await ownedCharacter(db, userId, characterId);
     Object.assign(values, {
@@ -171,15 +191,15 @@ export async function resolveContext(db: Database, userId: string, ctx: PromptCo
       "character.visual_traits": txt(c.visualTraits), "character.identity_prompt": txt(c.identityPrompt),
       "character.never_change": txt(c.neverChange), "character.allowed_variations": txt(c.allowedVariations),
     });
-    if (ctx.outfitId) {
+    if (outfitId) {
       const [o] = await db.select().from(characterOutfits)
-        .where(and(eq(characterOutfits.id, ctx.outfitId), eq(characterOutfits.characterId, c.id), isNull(characterOutfits.archivedAt))).limit(1);
+        .where(and(eq(characterOutfits.id, outfitId), eq(characterOutfits.characterId, c.id), isNull(characterOutfits.archivedAt))).limit(1);
       if (!o) throw notFound("Tenue introuvable");
       values["character.outfit"] = join([o.name, txt(o.description), o.shoes ? `chaussures : ${o.shoes}` : null, o.accessories ? `accessoires : ${o.accessories}` : null]);
     }
-    if (ctx.expressionId) {
+    if (expressionId) {
       const [e] = await db.select().from(characterExpressions)
-        .where(and(eq(characterExpressions.id, ctx.expressionId), eq(characterExpressions.characterId, c.id), isNull(characterExpressions.archivedAt))).limit(1);
+        .where(and(eq(characterExpressions.id, expressionId), eq(characterExpressions.characterId, c.id), isNull(characterExpressions.archivedAt))).limit(1);
       if (!e) throw notFound("Expression introuvable");
       values["character.expression"] = join([e.name, txt(e.description)], " : ");
     }
@@ -227,6 +247,11 @@ export async function resolveContext(db: Database, userId: string, ctx: PromptCo
     values["project.description"] = txt(p.description);
   }
 
+  // --- bible artistique (phase 4.7) : version figée du plan verrouillé, sinon version VALIDÉE en service
+  const bible = projectId ? await resolveBible(db, projectId, shot?.lockedArtDirectionVersionId ?? null) : null;
+  Object.assign(values, seriesValues(bible));
+  if (shot && !bible) warnings.push("Aucune bible artistique validée en service pour cette série");
+
   // --- références visuelles : prioritaires + celles de la tenue / expression / variante / angle choisis + épinglées sur la scène.
   // Seule la version EN USAGE et VALIDÉE d'une référence est jointe ; les autres sont comptées et signalées.
   type RefRow = { reference_id: string; label: string | null; kind: string; version_id: string; status: string; asset_id: string; asset_version: number; owner: "character" | "environment" | "scene" };
@@ -236,7 +261,7 @@ export async function resolveContext(db: Database, userId: string, ctx: PromptCo
       select r.id as reference_id, r.label, r.kind::text as kind, v.id as version_id, v.status::text as status, av.asset_id, av.version as asset_version, 'character' as owner
       from character_references r join character_reference_versions v on v.id = r.current_version_id join asset_versions av on av.id = v.asset_version_id
       where r.character_id = ${characterId} and r.archived_at is null
-        and (r.is_priority or (r.outfit_id is not null and r.outfit_id = ${ctx.outfitId ?? null}::uuid) or (r.expression_id is not null and r.expression_id = ${ctx.expressionId ?? null}::uuid))
+        and (r.is_priority or (r.outfit_id is not null and r.outfit_id = ${outfitId}::uuid) or (r.expression_id is not null and r.expression_id = ${expressionId}::uuid))
       order by r.created_at`)).rows);
   }
   if (environmentId) {
@@ -247,7 +272,7 @@ export async function resolveContext(db: Database, userId: string, ctx: PromptCo
         and (r.is_priority or (r.variant_id is not null and r.variant_id = ${variantId}::uuid) or (r.angle_id is not null and r.angle_id = ${angleId}::uuid))
       order by r.created_at`)).rows);
   }
-  if (ctx.sceneId) {
+  if (sceneId) {
     rows.push(...(await db.execute<RefRow>(sql`
       select coalesce(cr.id, er.id) as reference_id, coalesce(cr.label, er.label) as label, coalesce(cr.kind::text, er.kind::text) as kind,
              v.id as version_id, v.status as status, av.asset_id, av.version as asset_version, 'scene' as owner
@@ -259,7 +284,7 @@ export async function resolveContext(db: Database, userId: string, ctx: PromptCo
         union all select id, status::text, asset_version_id from environment_reference_versions where id = er.current_version_id
       ) v on true
       join asset_versions av on av.id = v.asset_version_id
-      where s.scene_id = ${ctx.sceneId}
+      where s.scene_id = ${sceneId}
       order by s.created_at`)).rows);
   }
   const references: PromptPreviewReference[] = [];
@@ -270,8 +295,13 @@ export async function resolveContext(db: Database, userId: string, ctx: PromptCo
     references.push({ owner: r.owner, referenceId: r.reference_id, label: r.label, kind: r.kind, versionId: r.version_id, assetId: r.asset_id, assetVersion: Number(r.asset_version) });
   }
   if (skipped) warnings.push(`${skipped} référence(s) visuelle(s) sans version validée non jointe(s)`);
+  // Références de style de la bible : toujours APRÈS celles d'identité (si le modèle limite le nombre d'images,
+  // l'identité des personnages passe en premier). Elles appartiennent à une version validée, donc figée.
+  for (const r of bible?.version.references ?? []) {
+    references.push({ owner: "series", referenceId: r.id, label: r.note, kind: "style", versionId: bible!.version.id, assetId: r.assetId, assetVersion: r.assetVersion });
+  }
 
-  return { values, references, skippedReferences: skipped, ids: { characterId, environmentId, sceneId: ctx.sceneId ?? null, projectId }, warnings };
+  return { values, references, skippedReferences: skipped, ids: { characterId, environmentId, sceneId, shotId: shot?.id ?? null, projectId }, warnings };
 }
 
 // ----------------------------------------------------------------- aperçu / rendu

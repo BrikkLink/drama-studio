@@ -202,3 +202,26 @@ Ajouter ou remplacer un moteur = un exécutant + une déclaration (`ModelSpec.vo
 - Un brouillon ne sert qu'à une écoute d'essai, signalée comme telle.
 - Une voix qui a une version validée ne peut plus voir ses anciens champs techniques modifiés (contrôle dans l'API et dans la base).
 - Aucun clonage : une voix marquée clonée ne reçoit aucune version.
+
+## Phase 4.7 — mise en scène
+
+### Principe
+Les moteurs IA ne sont que des exécutants. La cohérence vit dans le studio, versionnée : bible de série, fiches personnages et décors, voix, plans. Un plan produit une **intention neutre** (recette) que chaque adaptateur traduira.
+
+### Bible artistique (`art_directions`, `art_direction_versions`, `art_direction_references`)
+- Plusieurs bibles par projet (multi-styles), une **principale**.
+- Même règle que les voix : brouillon modifiable, version validée ou rejetée figée par la base, mise en service explicite.
+- Appliquée aux prompts (`series.*`) et aux recettes ; ses références de style passent APRÈS les références d'identité et ne servent jamais d'image de départ vidéo.
+
+### Plans, temps de jeu, répliques
+- `shots` sous `scenes` ; `shot_characters` ⊂ `scene_characters` (clé composée) avec tenue, expression, position, accessoires, marques et note de rupture voulue.
+- `shot_beats` : suite ordonnée (position + enchaînement après / en même temps), personnages DU plan (clés composées), expression DU personnage.
+- `dialogue_lines` : 1 réplique = 1 temps de jeu « line » ; version de voix VALIDÉE du même personnage, figée à l'écriture.
+- Minutage : `computeTimeline` partagé (`@drama/shared`) — durée saisie, sinon mesurée, sinon estimée (14 car./s), sinon par défaut.
+
+### Verrouillage et historique
+- Verrouiller fige la mise en scène et la version de bible en service (`locked_art_direction_version_id`) ; garde-fous dans la base sur le plan et ses enfants ; déverrouillage explicite.
+- `shot_revisions` : instantané complet après chaque modification, ajout seul.
+
+### Recette et préparation des phases suivantes
+`GET /api/shots/:id/recipe` : bible appliquée, minutage, prompts image clé / animation, répliques avec voix, et **étapes** avec dépendances : image clé → animation ; voix par réplique ; lip sync par réplique à l'image (4.8) ; jeu facial et corporel (4.8) ; assemblage (4.9). Les étapes sans moteur sont déclarées vides, jamais simulées comme faites. Empreinte SHA-256 de la recette (déterministe).

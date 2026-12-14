@@ -176,3 +176,32 @@ Nouveaux champs :
 - fiche personnage : `voices[].currentVersionId`, `voices[].versions[]` ;
 - fournisseurs : `auth` ;
 - catalogue : `capabilities.voice`.
+
+## Phase 4.7 — mise en scène
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET / POST | `/api/projects/:id/art-directions` | bibles du projet / nouvelle bible + version 1 en brouillon (`name, styleFamily, stylePrompt, rendering?, palette?, lighting?, cameraLanguage?, characterDesign?, environmentDesign?, forbidden?, aspectRatio?, isPrimary?`) |
+| GET / PATCH | `/api/art-directions/:id` | lire / renommer ou `isPrimary: true` |
+| POST | `/api/art-directions/:id/archive` | bible secondaire seulement (409 `primary_art_direction`) |
+| POST | `/api/art-directions/:id/versions` | nouvelle version (`basedOnVersionId?` reprend les références) |
+| PATCH | `/api/art-directions/:id/versions/:versionId` | modifier un brouillon (409 `art_direction_version_frozen`) |
+| POST | `…/versions/:versionId/validate` · `…/reject` | `{ makeCurrent }` obligatoire pour valider |
+| POST | `/api/art-directions/:id/current` | `{ versionId }` validée (409 `art_direction_version_not_validated`) |
+| POST | `…/versions/:versionId/references` · `…/references/:referenceId/remove` | référence de style (image de l'Asset Vault), brouillon seulement |
+| GET / POST | `/api/scenes/:id/shots` | plans de la scène / nouveau plan (`inherit` : true par défaut) |
+| POST | `/api/scenes/:id/shots/order` | `{ ids }` |
+| GET / PATCH | `/api/shots/:id` | plan complet (personnages, temps de jeu, minutage) / caméra, durée, continuité, `status: draft|ready` |
+| POST | `/api/shots/:id/archive` · `/duplicate` · `/lock` · `/unlock` | `lock` : 409 `art_direction_required` sans bible validée ; `unlock` : `{ confirm: true }` |
+| GET | `/api/shots/:id/revisions` | historique (instantanés) |
+| POST | `/api/shots/:id/characters` · `/characters/:characterId/remove` | personnage du plan (tenue, expression, position, accessoires, marques, `continuityNote`) ; refus `not_in_scene`, `outfit_not_of_character`, 409 `has_beats` |
+| POST | `/api/shots/:id/beats` | temps de jeu (`kind, timing?, characterId?, targetCharacterId?, expressionId?, bodyRegion?, description?, intention?, intensity?, durationMs?, afterBeatId?, line?`) ; refus `not_in_shot`, `beat_needs_character`, `beat_no_character`, `beat_target_self`, `beat_needs_expression` |
+| PATCH | `/api/beats/:id` | modifier ; `line.refreshVoice: true` remplace la voix figée par la voix en service |
+| POST | `/api/beats/:id/remove` · `/api/shots/:id/beats/order` | supprimer / réordonner |
+| GET | `/api/shots/:id/recipe` | recette à blanc (`drama-shot-recipe/1`, `hash`, `stages`) — aucun envoi |
+| GET | `/api/episodes/:id/continuity` | `{ shots, warnings[] }` (niveau, code, message, plan) |
+| GET | `/api/episodes/:id/storyboard` | export JSON `drama-storyboard/1` (pièce jointe) |
+
+Autres changements :
+- Prompt Factory et générations : `shotId` dans le contexte ; variables `shot.*` et `series.*` ; `context.shotId` dans l'aperçu ; `GET /api/generations?shotId=`.
+- Scènes : 409 `in_shots` (retrait d'un personnage présent dans un plan), 409 `shots_use_angles` (changement de décor).
+- Garde-fous de la base → 409 avec leur nom (`shots_locked_frozen`, `art_direction_versions_frozen`, `dialogue_lines_voice_validated`…).
