@@ -12,7 +12,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { simulatedProviderStats } from "@drama/providers";
 import { runMigrations } from "@drama/database/migrate";
-import { DB_URL, TEST_KEYRING } from "./helpers.js";
+import { DB_URL, TEST_KEYRING, assertNoForeignClients } from "./helpers.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3400 + Math.floor(Math.random() * 400);
@@ -108,6 +108,7 @@ const launch = async (tpl: string, model: string, s: string) => {
 
 beforeAll(async () => {
   const admin = new pg.Pool({ connectionString: DB_URL });
+  await assertNoForeignClients(admin);
   await admin.query("drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;");
   await admin.end();
   await runMigrations(DB_URL);

@@ -16,7 +16,8 @@ import { GenerationEngine, SimulatedCrash, type FaultPoint } from "../src/lib/en
 import {
   CF_ACCOUNT, CF_TOKEN_BAD, CF_TOKEN_OK, HF_TOKEN_BAD, HF_TOKEN_OK, realImage, startFakeCloudflare, startFakeHuggingFace, type FakeServer,
 } from "./fake-provider-servers.js";
-import { caller, register, setupTestEnv, type TestEnv } from "./helpers.js";
+import { DB_URL, assertNoForeignClients, caller, register, setupTestEnv, type TestEnv } from "./helpers.js";
+import pg from "pg";
 
 type Guard = { blocked: Array<{ kind: string; host: string; port?: number }>; proxyPorts: Set<number> };
 const guard = () => (globalThis as unknown as { __networkGuard: Guard }).__networkGuard;
@@ -65,7 +66,7 @@ beforeAll(async () => {
   cf = await startFakeCloudflare();
   hf = await startFakeHuggingFace();
   env = await setupTestEnv({
-    GENERATION_RATE_LIMIT_PER_MIN: "100000", REAL_PROVIDERS: "cloudflare,huggingface",
+    GENERATION_RATE_LIMIT_PER_MIN: "100000", RATE_LIMIT_PER_MIN: "100000", REAL_PROVIDERS: "cloudflare,huggingface",
     PROVIDER_ENDPOINT_OVERRIDES: `cloudflare=${cf.url},huggingface=${hf.url}`, PROVIDER_TIMEOUT_MS: "3000",
   });
   call = caller(env.app);
@@ -114,6 +115,13 @@ describe("garde réseau des tests (au niveau des sockets, pas déclarative)", ()
     expect(s).toMatchObject({ state: "failed", error: { code: "network", outcome: "not_executed" } });
     expect(guard().blocked.slice(before).map((b) => b.host).sort()).toEqual(["api.cloudflare.com", "router.huggingface.co"]);
   });
+  it("isolement de la base de test : une autre application connectée est détectée (cause des échecs croisés 4.4 bis)", async () => {
+    const intrus = new pg.Client({ connectionString: DB_URL.replace("application_name=drama-vitest", "application_name=pile-e2e") });
+    await intrus.connect();
+    try { await expect(assertNoForeignClients(env.pool)).rejects.toThrow(/autre application/); }
+    finally { await intrus.end(); }
+    await expect(assertNoForeignClients(env.pool)).resolves.toBeUndefined();
+  });
   it("la boucle locale reste permise (faux serveurs, PostgreSQL)", async () => {
     expect((await fetch(`${cf.url}/inconnu`)).status).toBe(404);
   });
@@ -157,6 +165,14 @@ describe("capacités et limites déclarées explicitement", () => {
     expect(cfm.models[0]!.pricing).toMatchObject({ currency: "USD", unit: "image", amount: 0.0006336 });
     const hfm = createHuggingFaceProvider(deps(hf.url)).manifest;
     expect(hfm).toMatchObject({ supportsIdempotency: false, network: { hosts: ["router.huggingface.co", "huggingface.co"] } });
+    // Confirmé / hypothèse : séparés et sourcés pour chaque vrai fournisseur
+    for (const m of [cfm, hfm]) {
+      expect(m.evidence.confirmed.length).toBeGreaterThan(3);
+      for (const c of m.evidence.confirmed) expect(c.source).toMatch(/^https:\/\//);
+      expect(m.evidence.assumptions.length).toBeGreaterThan(0);
+    }
+    expect(cfm.evidence.assumptions.join(" ")).toMatch(/1024×1024/);
+    expect(cfm.notes.join(" ")).not.toMatch(/1024×1024/); // une hypothèse n'est jamais présentée comme un fait
     expect(hfm.models[0]!.pricing).toBeNull(); // non publié : jamais inventé
   });
   it("un manifeste incomplet est refusé au démarrage", () => {
@@ -234,16 +250,25 @@ describe("contrat Cloudflare Workers AI (faux serveur local)", () => {
 
 describe("contrat Hugging Face (faux serveur local)", () => {
   const p = () => createHuggingFaceProvider(deps(hf.url, { timeoutMs: 1000 }));
-  it("vérification (whoami) et génération conformes ; image PNG brute en retour", async () => {
+  it("vérification (whoami) et génération conformes à la route OFFICIELLE (routeur → Nscale) ; image en base64", async () => {
     expect(await p().checkConnection({ apiKey: HF_TOKEN_OK })).toEqual({ ok: true });
     expect(await p().checkConnection({ apiKey: HF_TOKEN_BAD })).toMatchObject({ ok: false, error: { code: "auth_invalid" } });
     const r = await p().submit({ apiKey: HF_TOKEN_OK }, input("hf chat"), "k");
-    expect(r).toMatchObject({ state: "done", files: [{ mime: "image/png" }] });
-    expect(hf.requests.at(-1)).toMatchObject({ path: "/hf-inference/models/black-forest-labs/FLUX.1-schnell", body: { inputs: "hf chat", parameters: { num_inference_steps: 4 } } });
+    expect(r).toMatchObject({ state: "done", files: [{ mime: "image/jpeg" }] });
+    expect(hf.requests.at(-1)).toMatchObject({ path: "/nscale/v1/images/generations", auth: `Bearer ${HF_TOKEN_OK}`,
+      body: { model: "black-forest-labs/FLUX.1-schnell", prompt: "hf chat", response_format: "b64_json" } });
+    // l'ancienne route (hf-inference), invalide pour ce modèle, n'est plus jamais appelée
+    expect(hf.requests.some((q) => q.path.includes("hf-inference"))).toBe(false);
     expect(p().estimate()).toBeNull();
   });
-  for (const [prompt, code, outcome] of [["#e402", "insufficient_credits", "not_executed"], ["#e500", "provider_5xx", "unknown"], ["#json", "invalid_result", "executed"],
-    ["#empty", "incomplete_result", "executed"], ["#hangup", "network", "unknown"], ["#slow:3000", "timeout", "unknown"]] as const) {
+  for (const [prompt, code, outcome] of [["#e402", "insufficient_credits", "not_executed"], ["#e500", "provider_5xx", "unknown"], ["#json", "incomplete_result", "executed"],
+    ["#empty", "incomplete_result", "executed"], ["#notimage", "done", ""], ["#html", "invalid_result", "executed"], ["#hangup", "network", "unknown"], ["#slow:3000", "timeout", "unknown"]] as const) {
+    if (code === "done") {
+      it("#notimage → le fichier est rendu tel quel ; c'est le circuit Asset Vault qui le refuse (vrai format vérifié)", async () => {
+        expect(await p().submit({ apiKey: HF_TOKEN_OK }, input("hf #notimage"), "k")).toMatchObject({ state: "done" });
+      });
+      continue;
+    }
     it(`${prompt} → ${code} (${outcome})`, async () => {
       expect(await p().submit({ apiKey: HF_TOKEN_OK }, input(`hf ${prompt}`), "k")).toMatchObject({ state: "failed", error: { code, outcome } });
     });
@@ -292,7 +317,7 @@ describe("moteur + vrais adaptateurs (faux serveurs) : même circuit Asset Vault
     expect((await settle(id)).status).toBe("succeeded");
     const d = (await call(A, "GET", `/api/generations/${id}`)).json().generation;
     expect(d.prompt).toBe("Portrait de Yasmine, yeux verts. au marché");
-    expect(d.results[0]).toMatchObject({ mimeType: "image/png" });
+    expect(d.results[0]).toMatchObject({ mimeType: "image/jpeg" });
     expect((await costs(id)).map((c) => `${c.type}:${c.amount}:${c.source}`)).toEqual(["estimated:null:unknown", "actual:null:unknown"]);
   });
 
@@ -451,6 +476,67 @@ describe("les générations ne modifient JAMAIS personnages, références valid�
     expect(await snap()).toEqual(before);
     const fresh = (await env.pool.query("select distinct a.validation_status from generation_results r join assets a on a.id = r.asset_id")).rows;
     expect(fresh).toEqual([{ validation_status: "draft" }]); // un résultat n'est jamais une référence validée d'office
+  });
+});
+
+// =============================================================== séparation stricte des coûts (4.4 bis)
+
+describe("coûts présumés, simulés et réels strictement séparés (y compris fichier invalide)", () => {
+  type Line = { nature: string; currency: string; actual: number; presumed: number };
+  const summary = async () => (await call(A, "GET", "/api/costs/summary")).json().items as Line[];
+  const line = (l: Line[], nature: string, currency: string) => l.find((x) => x.nature === nature && x.currency === currency) ?? { actual: 0, presumed: 0 };
+  const round = (n: number) => Math.round(n * 1e9) / 1e9;
+
+  it("fichier invalide réel (Cloudflare) et simulé (simulateur) : coûts présumés chacun dans SA nature, jamais dans « constaté », aucun asset", async () => {
+    const acc = await call(A, "POST", "/api/provider-accounts", { adapterId: "simulated-image", apiKey: "fake_ok_separation-123456" });
+    expect(acc.json().account?.status, acc.body).toBe("active");
+    const simTpl = (await call(A, "POST", "/api/prompts", { name: "Sim", category: "portrait", body: "Sim {{input.s}}", compatibleModels: ["simulated-image/image-free"] })).json().template.id;
+    const real = await call(A, "POST", "/api/budgets", { scope: "user", period: "total", nature: "real", currency: "USD", limitAmount: 10 });
+    const sim = await call(A, "POST", "/api/budgets", { scope: "user", period: "total", nature: "simulated", limitAmount: 10 });
+    const before = await summary();
+
+    const r1 = await launch(ids.tpl, "cloudflare/flux-1-schnell", "#notimage separation");
+    expect(await settle(r1)).toMatchObject({ status: "failed", last_error_code: "invalid_result" });
+    const r2 = await launch(simTpl, "simulated-image/image-free", "[[corrupt]] separation", { confirmBudgetOverride: true });
+    expect(await settle(r2)).toMatchObject({ status: "failed", last_error_code: "invalid_result" });
+
+    const after = await summary();
+    // Réel USD : constaté INCHANGÉ ; présumé +3 exécutions × 0,0006336 $
+    expect(round(line(after, "real", "USD").actual)).toBe(round(line(before, "real", "USD").actual));
+    expect(round(line(after, "real", "USD").presumed - line(before, "real", "USD").presumed)).toBe(round(3 * 0.0006336));
+    // Simulé EUR : constaté INCHANGÉ ; présumé +3 × 0,04 € simulés
+    expect(round(line(after, "simulated", "EUR").actual)).toBe(round(line(before, "simulated", "EUR").actual));
+    expect(round(line(after, "simulated", "EUR").presumed - line(before, "simulated", "EUR").presumed)).toBe(round(3 * 0.04));
+    // Aucune fuite croisée : rien de réel dans une ligne simulée et inversement, aucun euro réel créé
+    expect(round(line(after, "real", "EUR").presumed)).toBe(round(line(before, "real", "EUR").presumed));
+    // Lignes de coût : nature de la demande, source « présumé », aucun asset, aucun résultat
+    const rows = (await env.pool.query(`select request_id = $1 as is_real, nature, currency, source, count(*)::int as n from cost_records
+      where request_id in ($1, $2) and type = 'actual' group by 1, 2, 3, 4 order by 1`, [r1, r2])).rows;
+    expect(rows).toEqual([
+      { is_real: false, nature: "simulated", currency: "EUR", source: "presumed", n: 3 },
+      { is_real: true, nature: "real", currency: "USD", source: "presumed", n: 3 },
+    ]);
+    expect((await env.pool.query("select count(*)::int as n from generation_results where request_id in ($1, $2)", [r1, r2])).rows[0].n).toBe(0);
+    expect((await env.pool.query("select count(*)::int as n from assets where generation_params->>'generationId' in ($1, $2)", [r1, r2])).rows[0].n).toBe(0);
+
+    // Budgets : présumé affiché À PART du dépensé, dans le budget de SA nature seulement
+    const bs = (await call(A, "GET", "/api/budgets")).json().items as Array<{ id: string; nature: string; spent: number; presumed: number }>;
+    const rb = bs.find((b) => b.id === real.json().budget.id)!;
+    const sb = bs.find((b) => b.id === sim.json().budget.id)!;
+    expect(round(rb.presumed)).toBe(round(line(after, "real", "USD").presumed));
+    expect(round(rb.spent)).toBe(round(line(after, "real", "USD").actual));
+    expect(round(sb.presumed)).toBe(round(line(after, "simulated", "EUR").presumed));
+    expect(round(sb.spent)).toBe(round(line(after, "simulated", "EUR").actual));
+    await call(A, "POST", `/api/budgets/${rb.id}/archive`, {});
+    await call(A, "POST", `/api/budgets/${sb.id}/archive`, {});
+  });
+
+  it("la base refuse un coût présumé SIMULÉ rattaché à une demande RÉELLE (et inversement)", async () => {
+    const [r] = (await env.pool.query(`select r.id, r.owner_id, a.id as attempt from generation_requests r join generation_attempts a on a.request_id = r.id
+      where r.cost_nature = 'real' and not exists (select 1 from cost_records c where c.attempt_id = a.id) limit 1`)).rows;
+    await expect(env.pool.query(
+      "insert into cost_records (owner_id, request_id, attempt_id, adapter_id, model_id, type, nature, amount, source) values ($1, $2, $3, 'x', 'y', 'actual', 'simulated', 1, 'presumed')",
+      [r.owner_id, r.id, r.attempt])).rejects.toMatchObject({ code: "23503", constraint: "cost_records_same_nature_fk" });
   });
 });
 

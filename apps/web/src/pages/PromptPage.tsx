@@ -235,7 +235,7 @@ function Preview({ template, versions }: { template: PromptTemplateInfo; version
   const [angleId, setAngleId] = useState("");
   const [model, setModel] = useState("");
   const [inputs, setInputs] = useState<Record<string, string>>({});
-  const [result, setResult] = useState<PromptPreviewResult | null>(null);
+  const [stored, setResult] = useState<(PromptPreviewResult & { forKey?: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const version = versions.find((v) => v.id === versionId) ?? template.currentVersion;
@@ -253,7 +253,7 @@ function Preview({ template, versions }: { template: PromptTemplateInfo; version
   const environment = useQuery({ queryKey: ["environment", environmentId], enabled: Boolean(environmentId),
     queryFn: () => api.get<{ variants: Named[]; angles: Named[] }>(`/api/environments/${environmentId}`) });
 
-  useEffect(() => { setResult(null); }, [versionId, sceneId, characterId, outfitId, expressionId, environmentId, variantId, angleId, model]);
+
 
   const ctx = () => ({
     versionId: versionId || undefined, sceneId: sceneId || undefined, projectId: !sceneId && projectId ? projectId : undefined,
@@ -262,12 +262,22 @@ function Preview({ template, versions }: { template: PromptTemplateInfo; version
     angleId: !sceneId && angleId ? angleId : undefined, model: model || undefined,
     inputs: Object.fromEntries(Object.entries(inputs).filter(([, v]) => v.trim())),
   });
+  // Un aperçu n'est affiché QUE pour la sélection exacte qui l'a produit (correctif 4.4 bis : un résultat
+  // obtenu pour une autre sélection — réponse tardive ou désordonnée, saisie modifiée depuis — n'est jamais montré).
+  const ctxKey = JSON.stringify(ctx());
+  const seq = useRef(0);
   const run = useMutation({
-    mutationFn: () => api.post<{ preview: PromptPreviewResult }>(`/api/prompts/${template.id}/preview`, ctx()),
+    mutationFn: async () => {
+      const mine = ++seq.current;
+      const key = JSON.stringify(ctx());
+      const r = await api.post<{ preview: PromptPreviewResult }>(`/api/prompts/${template.id}/preview`, JSON.parse(key));
+      return { mine, key, preview: r.preview };
+    },
     onMutate: () => { setError(null); setCopied(false); },
-    onSuccess: (r) => setResult(r.preview),
+    onSuccess: (r) => { if (r.mine === seq.current) setResult({ ...r.preview, forKey: r.key } as PromptPreviewResult & { forKey: string }); },
     onError: (e) => { setResult(null); setError(errorMessage(e)); },
   });
+  const result = stored && stored.forKey === ctxKey ? stored : null;
   const copy = async () => {
     try {
       const r = await api.post<{ prompt: string }>(`/api/prompts/${template.id}/render`, ctx());

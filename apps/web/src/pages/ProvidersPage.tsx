@@ -110,6 +110,12 @@ function ProviderCard({ adapter, canSave }: { adapter: ProviderAdapterInfo; canS
           <li>Offre gratuite : {adapter.limits.freeAllocation ?? "aucune"} · délai max : {adapter.limits.requestTimeoutSec} s</li>
           {adapter.usageTerms && <li>Conditions : {adapter.usageTerms}</li>}
           {adapter.notes.map((n) => <li key={n}>• {n}</li>)}
+          {adapter.evidence.confirmed.length > 0 && <li className="pt-2 font-semibold text-cream">Confirmé par la documentation officielle</li>}
+          {adapter.evidence.confirmed.map((c) => (
+            <li key={c.fact} data-testid="evidence-confirmed">✓ {c.fact} — <a className="underline" href={c.source} target="_blank" rel="noreferrer">source</a> ({new Date(c.checkedAt).toLocaleDateString("fr-BE")})</li>
+          ))}
+          {adapter.evidence.assumptions.length > 0 && <li className="pt-2 font-semibold text-amber-200">Hypothèses (non confirmées)</li>}
+          {adapter.evidence.assumptions.map((a) => <li key={a} data-testid="evidence-assumption" className="text-amber-200">? {a}</li>)}
           {adapter.docsUrl && <li><a className="underline" href={adapter.docsUrl} target="_blank" rel="noreferrer">Documentation</a>{adapter.verifiedAt ? ` (vérifiée le ${new Date(adapter.verifiedAt).toLocaleDateString("fr-BE")})` : ""}</li>}
         </ul>
       </details>

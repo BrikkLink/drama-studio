@@ -21,6 +21,12 @@ export interface ModelSpec {
   kind: GenerationKind;
   inputs: { text: boolean; imageRefs: number; audio: boolean };
   outputs: { formats: string[]; aspectRatios?: string[]; maxDurationSec?: number };
+  /**
+   * Phase 4.5 — options vidéo NORMALISÉES (communes à tous les fournisseurs vidéo) : chaque adaptateur traduit
+   * `duration_sec`, `resolution`, `aspect_ratio` et le mode (texte → vidéo / image → vidéo) vers son API.
+   * Changer de fournisseur vidéo = choisir un autre modèle qui déclare ces mêmes options.
+   */
+  video?: VideoSpec;
   /** Résultat immédiat (false) ou tâche à interroger (true). */
   async: boolean;
   pricing: PriceRule | null;
@@ -62,6 +68,30 @@ export interface ProviderLimits {
   requestTimeoutSec: number;
   /** Taille maximale d'un fichier reçu. */
   maxResultBytes: number;
+  /** Intervalle minimal entre deux interrogations d'une tâche (null = modèle synchrone). */
+  minPollIntervalSec: number | null;
+}
+
+export type VideoResolution = "360p" | "540p" | "720p" | "1080p";
+export interface VideoSpec {
+  textToVideo: boolean;
+  imageToVideo: boolean;
+  durationsSec: number[];
+  defaultDurationSec: number;
+  resolutions: VideoResolution[];
+  defaultResolution: VideoResolution;
+  /** Formats proposés en texte → vidéo (en image → vidéo, le format suit l'image de départ). */
+  aspectRatios: string[];
+  defaultAspectRatio: string;
+}
+
+/** Options vidéo normalisées transmises dans `GenerationInput.params`. */
+export interface VideoParams {
+  duration_sec?: number;
+  resolution?: VideoResolution;
+  aspect_ratio?: string;
+  /** "image" = partir de la 1re image de référence ; "text" = ignorer les images. */
+  video_mode?: "text" | "image";
 }
 
 export interface ProviderManifest {
@@ -85,6 +115,14 @@ export interface ProviderManifest {
   usageTerms: string | null;
   /** Points à reconfirmer avant activation réelle, limites connues. */
   notes: string[];
+  /**
+   * Phase 4.4 bis — ce qui est CONFIRMÉ par une source officielle (avec la source et la date de lecture),
+   * séparé de ce qui n'est qu'une HYPOTHÈSE de l'adaptateur (à vérifier lors du premier vrai appel).
+   */
+  evidence: {
+    confirmed: Array<{ fact: string; source: string; checkedAt: string }>;
+    assumptions: string[];
+  };
   /** Documentation officielle vérifiée, et date de vérification (ISO). */
   docsUrl: string | null;
   verifiedAt: string | null;

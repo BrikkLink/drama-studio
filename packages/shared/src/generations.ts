@@ -62,7 +62,7 @@ export const budgetUpdateSchema = z.object({ limitAmount: money });
 
 export interface BudgetCheck {
   budgetId: string; scope: BudgetScope; period: BudgetPeriod; nature: CostNature; targetName: string | null;
-  limit: number; spent: number; committed: number; requested: number | null; projected: number | null; exceeded: boolean; unknownCost: boolean;
+  limit: number; spent: number; presumed: number; committed: number; requested: number | null; projected: number | null; exceeded: boolean; unknownCost: boolean;
   /** Devise du budget ; une demande dans une autre devise n'est jamais convertie (confirmation exigée). */
   currency: string; currencyMismatch: boolean;
 }
@@ -92,7 +92,10 @@ export interface GenerationDetail extends GenerationInfo {
 export interface CostSummary {
   /** Une ligne par nature ET par devise : réel et simulé, euros et dollars ne sont jamais additionnés. */
   nature: CostNature; currency: string; estimatedOpen: number; actual: number; unknownCount: number;
-  /** Coûts présumés (exécution probable sans résultat) inclus dans `actual`. */
+  /**
+   * `actual` = constaté (publié, rapporté ou confirmé) ; `presumed` = exécutions sans résultat exploitable, À PART
+   * (jamais additionné à `actual`) ; réel et simulé sont des lignes différentes.
+   */
   presumed: number; unresolvedUnknown: number;
   byProvider: Array<{ adapterId: string; modelId: string; actual: number; count: number }>;
 }

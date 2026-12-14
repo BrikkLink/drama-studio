@@ -119,14 +119,16 @@ export function startFakeCloudflare(): Promise<FakeServer> {
 }
 
 export function startFakeHuggingFace(): Promise<FakeServer> {
+  // Imite le routeur Hugging Face vers Nscale : POST /nscale/v1/images/generations → { data: [{ b64_json }] }
   return start(async (req, res, _body, s) => {
     const url = req.url ?? "";
     const okAuth = req.headers.authorization === `Bearer ${HF_TOKEN_OK}`;
     if (req.method === "GET" && url === "/api/whoami-v2") return okAuth ? json(res, 200, { name: "kuros-test", type: "user" }) : json(res, 401, { error: "Invalid credentials" });
-    if (req.method !== "POST" || url !== "/hf-inference/models/black-forest-labs/FLUX.1-schnell") return json(res, 404, { error: "Not Found" });
+    if (req.method !== "POST" || url !== "/nscale/v1/images/generations") return json(res, 404, { error: "Not Found" });
     if (!okAuth) return json(res, 401, { error: "Invalid credentials" });
-    const body = s.requests.at(-1)!.body as { inputs?: string };
-    const p = body?.inputs ?? "";
+    const body = s.requests.at(-1)!.body as { prompt?: string; model?: string; response_format?: string };
+    if (body?.model !== "black-forest-labs/FLUX.1-schnell" || body?.response_format !== "b64_json") return json(res, 400, { error: "bad request" });
+    const p = body?.prompt ?? "";
     if (mark(p, "e402")) return json(res, 402, { error: "You have exceeded your monthly included credits" });
     s.executions.set(p, (s.executions.get(p) ?? 0) + 1);
     const slow = mark(p, "slow");
@@ -134,8 +136,9 @@ export function startFakeHuggingFace(): Promise<FakeServer> {
     if (mark(p, "hangup")) { req.socket.destroy(); return; }
     if (mark(p, "e500")) return json(res, 503, { error: "Model is overloaded" });
     if (mark(p, "json")) return json(res, 200, { error: "unexpected" });
-    if (mark(p, "empty")) { res.writeHead(200, { "content-type": "image/png" }); res.end(); return; }
-    res.writeHead(200, { "content-type": "image/png" });
-    res.end(realImage(`${p}#${s.executions.get(p)}`, "png"));
+    if (mark(p, "empty")) return json(res, 200, { data: [{ b64_json: "" }] });
+    if (mark(p, "notimage")) return json(res, 200, { data: [{ b64_json: Buffer.from("pas une image").toString("base64") }] });
+    if (mark(p, "html")) { res.writeHead(200, { "content-type": "text/html" }); res.end("<html>maintenance</html>"); return; }
+    return json(res, 200, { created: 0, data: [{ b64_json: realImage(`${p}#${s.executions.get(p)}`, "jpg").toString("base64") }] });
   });
 }

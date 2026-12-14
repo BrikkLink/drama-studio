@@ -363,7 +363,8 @@ describe("budgets : utilisateur, projet, épisode ; réel ≠ simulé", () => {
     ids.userBudget = b.json().budget.id;
     // On ramène le plafond juste au-dessus de la consommation simulée actuelle + 2 images.
     const cur = (await call(A, "GET", "/api/budgets")).json().items.find((x: { id: string }) => x.id === ids.userBudget);
-    const limit = Math.round((cur.spent + cur.committed + 0.08 + 0.001) * 1e6) / 1e6;
+    // 4.4 bis : « dépensé » n'inclut plus le présumé, affiché à part mais toujours compté dans le plafond.
+    const limit = Math.round((cur.spent + cur.presumed + cur.committed + 0.08 + 0.001) * 1e6) / 1e6;
     await call(A, "PATCH", `/api/budgets/${ids.userBudget}`, { limitAmount: limit });
     expect((await create(A, ids.img, "simulated-image/image-free", "budget 1")).statusCode).toBe(201);
     expect((await create(A, ids.img, "simulated-image/image-free", "budget 2")).statusCode).toBe(201);
@@ -453,7 +454,7 @@ describe("budgets : utilisateur, projet, épisode ; réel ≠ simulé", () => {
   it("10 lancements simultanés sous un budget qui en permet 2 : exactement 2 acceptés (verrou)", async () => {
     const b = (await call(A, "POST", "/api/budgets", { scope: "episode", episodeId: ids.ep2, period: "month", nature: "simulated", limitAmount: 1 })).json().budget;
     const cur = (await call(A, "GET", "/api/budgets")).json().items.find((x: { id: string }) => x.id === b.id);
-    await call(A, "PATCH", `/api/budgets/${b.id}`, { limitAmount: Math.round((cur.spent + cur.committed + 0.08 + 0.001) * 1e6) / 1e6 });
+    await call(A, "PATCH", `/api/budgets/${b.id}`, { limitAmount: Math.round((cur.spent + cur.presumed + cur.committed + 0.08 + 0.001) * 1e6) / 1e6 });
     const rs = await Promise.all(Array.from({ length: 10 }, (_, i) => create(A, ids.img, "simulated-image/image-free", `course ${i}`, { episodeId: ids.ep2 })));
     expect(rs.filter((r) => r.statusCode === 201)).toHaveLength(2);
     expect(rs.filter((r) => r.statusCode === 409)).toHaveLength(8);

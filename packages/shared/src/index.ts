@@ -307,6 +307,8 @@ export interface ProviderAdapterInfo {
   capabilities: { async: boolean; referenceImages: boolean; progress: boolean; reportsActualCost: boolean; freeConnectionCheck: boolean };
   limits: { maxPromptChars: number; maxOutputsPerRequest: number; requestsPerMinute: number | null; freeAllocation: string | null; requestTimeoutSec: number; maxResultBytes: number };
   usageTerms: string | null; notes: string[];
+  /** Confirmé par une source officielle (source + date) / simple hypothèse : toujours séparés. */
+  evidence: { confirmed: Array<{ fact: string; source: string; checkedAt: string }>; assumptions: string[] };
 }
 export interface ProviderModelInfo {
   adapterId: string; modelId: string; kind: GenerationKind; label: string; simulated: boolean;

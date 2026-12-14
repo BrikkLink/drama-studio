@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.1 — 14/12/2026 — Clôture 4.4 (« 4.4 bis »)
+- **Échec intermittent du parcours Prompt Factory** : non reproduit en 19 passages ; deux défauts réels trouvés et corrigés :
+  (1) l'aperçu restait affiché après une modification de la saisie et une réponse tardive pouvait remplacer la plus récente
+  → un aperçu n'est plus affiché que pour la sélection exacte qui l'a produit (test de non-régression qui échoue sur l'ancien code) ;
+  (2) la pile des tests navigateur démarrait avant l'arrêt complet de l'ancien serveur (1,5 s mesurée pour 1 s d'attente) et
+  vite pouvait changer de port → attente des ports libres, port strict, contrôle du serveur réellement à l'écoute. 16/16 passages ensuite.
+- **Base dédiée aux tests navigateur** (`drama_studio_e2e`) : le serveur e2e, moteur actif, traitait les générations des tests backend
+  dans la base partagée (19 échecs « fournisseur bloqué ») ; les tests backend refusent désormais de démarrer si une autre application est connectée.
+- **Hugging Face** : l'ancienne route `hf-inference` était fausse (FLUX.1 schnell n'y est plus servi) → routage officiel
+  `router.huggingface.co/nscale/v1/images/generations` (b64_json) ; licence Apache-2.0 ; prix Nscale non publié.
+- **Cloudflare** : tarifs, limites et codes reconfirmés ; conditions BFL liées ; taille de sortie = hypothèse.
+- Chaque vrai fournisseur sépare **faits confirmés (source + date)** et **hypothèses** (contrôlé au démarrage, affiché dans l'interface).
+- **Coûts** : « constaté » n'inclut plus le présumé ; présumé affiché à part (résumé et budgets), toujours compté par prudence dans le plafond.
+
 ## 0.8.0 — 14/12/2026 — Phase 4.4 : adaptateurs d'images Cloudflare et Hugging Face (testés contre faux serveurs uniquement)
 - Adaptateurs `cloudflare` (FLUX.1 schnell) et `huggingface` écrits d'après la documentation, **désactivés par défaut** (`REAL_PROVIDERS` vide) ; aucune clé réelle, aucun appel réel, aucun crédit
 - Manifestes : capacités, limites, hôtes, conditions et notes déclarés explicitement, contrôlés au démarrage ; identifiants à 2 champs chiffrés ensemble

@@ -59,15 +59,23 @@ export function assertManifest(m: ProviderManifest): void {
   const missing: string[] = [];
   const need = (v: unknown, name: string) => { if (v === undefined) missing.push(name); };
   for (const k of ["async", "referenceImages", "progress", "reportsActualCost", "freeConnectionCheck"] as const) need(m.capabilities?.[k], `capabilities.${k}`);
-  for (const k of ["maxPromptChars", "maxOutputsPerRequest", "requestsPerMinute", "freeAllocation", "requestTimeoutSec", "maxResultBytes"] as const) need(m.limits?.[k], `limits.${k}`);
+  for (const k of ["maxPromptChars", "maxOutputsPerRequest", "requestsPerMinute", "freeAllocation", "requestTimeoutSec", "maxResultBytes", "minPollIntervalSec"] as const) need(m.limits?.[k], `limits.${k}`);
   need(m.supportsIdempotency, "supportsIdempotency"); need(m.supportsCancel, "supportsCancel");
   need(m.network?.hosts, "network.hosts"); need(m.usageTerms, "usageTerms"); need(m.notes, "notes");
+  need(m.evidence?.confirmed, "evidence.confirmed"); need(m.evidence?.assumptions, "evidence.assumptions");
+  if (!m.simulated && !m.evidence?.confirmed?.length) missing.push("evidence.confirmed (fournisseur réel : sources officielles exigées)");
   if (!m.credentialFields?.length && m.auth !== "none") missing.push("credentialFields");
   if (!m.simulated && (!m.docsUrl || !m.verifiedAt || !m.network.hosts.length)) missing.push("docsUrl/verifiedAt/network.hosts (fournisseur réel)");
   for (const model of m.models) {
     need(model.pricing, `models.${model.id}.pricing`);
     if (model.inputs.imageRefs > 0 && !m.capabilities.referenceImages) missing.push(`models.${model.id}.imageRefs incohérent`);
     if (model.async !== m.capabilities.async && !m.simulated) missing.push(`models.${model.id}.async incohérent`);
+    if (model.kind === "video" && !m.simulated) {
+      const v = model.video;
+      if (!v) missing.push(`models.${model.id}.video (options vidéo normalisées)`);
+      else if (!v.durationsSec.includes(v.defaultDurationSec) || !v.resolutions.includes(v.defaultResolution) || !v.aspectRatios.includes(v.defaultAspectRatio)) missing.push(`models.${model.id}.video incohérent`);
+      if (m.capabilities.async && m.limits.minPollIntervalSec === null) missing.push("limits.minPollIntervalSec (tâches asynchrones)");
+    }
   }
   if (missing.length) throw new Error(`Manifeste « ${m.id} » incomplet : ${missing.join(", ")}`);
 }

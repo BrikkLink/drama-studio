@@ -10,7 +10,20 @@ import { runMigrations } from "@drama/database/migrate";
 import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 
-export const DB_URL = process.env.TEST_DATABASE_URL ?? "postgresql://drama:drama@localhost:5432/drama_studio_test";
+const RAW_DB_URL = process.env.TEST_DATABASE_URL ?? "postgresql://drama:drama@localhost:5432/drama_studio_test";
+/** Toutes les connexions des tests backend portent ce nom : toute AUTRE application branchée sur la base de test est détectée. */
+export const DB_URL = `${RAW_DB_URL}${RAW_DB_URL.includes("?") ? "&" : "?"}application_name=drama-vitest`;
+
+/**
+ * Correctif 4.4 bis : un serveur étranger (ex. pile des tests navigateur restée allumée) branché sur la base de test
+ * fait tourner SON moteur sur les générations des tests, avec un autre trousseau → échecs « fournisseur bloqué »
+ * aléatoires. On refuse de démarrer dans ce cas, avec un message clair.
+ */
+export async function assertNoForeignClients(pool: pg.Pool): Promise<void> {
+  const r = await pool.query(`select count(*)::int as n from pg_stat_activity
+    where datname = current_database() and pid <> pg_backend_pid() and backend_type = 'client backend' and coalesce(application_name, '') <> 'drama-vitest'`);
+  if (r.rows[0].n > 0) throw new Error(`Base de test partagée : ${r.rows[0].n} connexion(s) d'une autre application. Arrête-la avant de lancer les tests.`);
+}
 /** Trousseau de TEST uniquement (clés aléatoires générées pour cette suite, sans valeur ailleurs). */
 export const TEST_KEY_V1 = "Zm9yLXRlc3RzLW9ubHktbm90LWEtcmVhbC1rZXkhISE=";
 export const TEST_KEY_V2 = "p3P0uQGY+y31Z7LhXasc9cxrKZFBAhPrEFZV7SAFcxk=";
@@ -27,6 +40,7 @@ export interface TestEnv {
 /** Base de test remise à zéro + migrations réelles + application neuve. */
 export async function setupTestEnv(env: Record<string, string> = {}, opts: { logStream?: NodeJS.WritableStream } = {}): Promise<TestEnv> {
   const admin = new pg.Pool({ connectionString: DB_URL });
+  await assertNoForeignClients(admin);
   await admin.query("drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;");
   await admin.end();
   await runMigrations(DB_URL);

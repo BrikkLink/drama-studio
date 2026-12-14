@@ -343,7 +343,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     for (const b of rows) {
       const [c] = (await evaluateBudgets(db, userId, { projectId: b.projectId, episodeId: b.episodeId }, b.nature, 0, { currency: b.currency })).filter((x) => x.budgetId === b.id);
       out.push({ id: b.id, scope: b.scope, projectId: b.projectId, episodeId: b.episodeId, period: b.period, nature: b.nature, limitAmount: Number(b.limitAmount),
-        currency: b.currency, targetName: c?.targetName ?? null, spent: c?.spent ?? 0, committed: c?.committed ?? 0 });
+        currency: b.currency, targetName: c?.targetName ?? null, spent: c?.spent ?? 0, presumed: c?.presumed ?? 0, committed: c?.committed ?? 0 });
     }
     return out;
   };
@@ -405,7 +405,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     groups.sort((x, y) => (x.nature === y.nature ? x.currency.localeCompare(y.currency) : x.nature === "real" ? -1 : 1));
     for (const { nature, currency } of groups) {
       const [t] = (await db.execute<{ actual: string | null; presumed: string | null; open: string | null; unknown: number; unresolved: number }>(sql`
-        select (select sum(amount) from cost_records c where c.owner_id = ${user.id} and c.type = 'actual' and c.nature = ${nature} and c.currency = ${currency} ${scope}) as actual,
+        select (select sum(amount) from cost_records c where c.owner_id = ${user.id} and c.type = 'actual' and c.source <> 'presumed' and c.nature = ${nature} and c.currency = ${currency} ${scope}) as actual,
                (select sum(amount) from cost_records c where c.owner_id = ${user.id} and c.type = 'actual' and c.source = 'presumed' and c.nature = ${nature} and c.currency = ${currency} ${scope}) as presumed,
                (select sum(c.amount) from cost_records c join generation_requests r on r.id = c.request_id
                  where c.owner_id = ${user.id} and c.type = 'estimated' and c.nature = ${nature} and c.currency = ${currency}
@@ -415,7 +415,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
                  where r.owner_id = ${user.id} and r.cost_nature = ${nature} and c.currency = ${currency} and r.status = 'failed' and r.outcome_unknown and r.unknown_resolution is null ${scope}) as unresolved`)).rows;
       const by = (await db.execute<{ adapter_id: string; model_id: string; actual: string; n: number }>(sql`
         select adapter_id, model_id, coalesce(sum(amount), 0) as actual, count(*)::int as n from cost_records c
-        where c.owner_id = ${user.id} and c.type = 'actual' and c.nature = ${nature} and c.currency = ${currency} ${scope}
+        where c.owner_id = ${user.id} and c.type = 'actual' and c.source <> 'presumed' and c.nature = ${nature} and c.currency = ${currency} ${scope}
         group by adapter_id, model_id order by 3 desc`)).rows;
       out.push({ nature, currency, estimatedOpen: Number(t?.open ?? 0), actual: Number(t?.actual ?? 0), presumed: Number(t?.presumed ?? 0),
         unknownCount: t?.unknown ?? 0, unresolvedUnknown: t?.unresolved ?? 0,

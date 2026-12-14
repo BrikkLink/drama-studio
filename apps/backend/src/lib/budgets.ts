@@ -2,7 +2,8 @@
  * Budgets (phase 4.3).
  *  - Un budget a une NATURE : « real » ne compte que des coûts réels, « simulated » que des coûts simulés.
  *    Un coût simulé n'est donc JAMAIS compté comme une dépense réelle (et inversement).
- *  - Dépensé = coûts réels constatés (cost_records « actual ») de la période et de la portée.
+ *  - Dépensé = coûts constatés (publiés, rapportés ou confirmés) de la période et de la portée.
+ *  - Présumé = exécutions sans résultat exploitable (peut-être facturées) : séparé du dépensé, compté dans le plafond.
  *  - Engagé  = estimations des générations encore ouvertes (en attente, préparation, en cours).
  *  - Projeté = dépensé + engagé + coût estimé de la nouvelle demande.
  *  - Prix inconnu (non communiqué) sous un budget actif : jamais pris pour 0 → confirmation explicite requise.
@@ -45,10 +46,12 @@ export async function evaluateBudgets(
     const periodStart = b.period === "month" ? sql`date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'` : sql`'-infinity'::timestamptz`;
     const scopeCost = b.scope === "user" ? sql`true` : b.scope === "project" ? sql`c.project_id = ${b.project_id}::uuid` : sql`c.episode_id = ${b.episode_id}::uuid`;
     const scopeReq = b.scope === "user" ? sql`true` : b.scope === "project" ? sql`r.project_id = ${b.project_id}::uuid` : sql`r.episode_id = ${b.episode_id}::uuid`;
-    const [agg] = (await tx.execute<{ spent: string | null; committed: string | null; unknown_open: number }>(sql`
+    const [agg] = (await tx.execute<{ spent: string | null; presumed: string | null; committed: string | null; unknown_open: number }>(sql`
       select
         (select sum(c.amount) from cost_records c
-          where c.owner_id = ${ownerId} and c.type = 'actual' and c.nature = ${nature} and c.currency = ${b.currency} and c.created_at >= ${periodStart} and ${scopeCost}) as spent,
+          where c.owner_id = ${ownerId} and c.type = 'actual' and c.source <> 'presumed' and c.nature = ${nature} and c.currency = ${b.currency} and c.created_at >= ${periodStart} and ${scopeCost}) as spent,
+        (select sum(c.amount) from cost_records c
+          where c.owner_id = ${ownerId} and c.type = 'actual' and c.source = 'presumed' and c.nature = ${nature} and c.currency = ${b.currency} and c.created_at >= ${periodStart} and ${scopeCost}) as presumed,
         (select sum(c.amount) from cost_records c join generation_requests r on r.id = c.request_id
           where c.owner_id = ${ownerId} and c.type = 'estimated' and c.nature = ${nature} and c.currency = ${b.currency} and ${OPEN}
             and r.created_at >= ${periodStart} and ${scopeReq} ${opts.excludeRequestId ? sql`and r.id <> ${opts.excludeRequestId}::uuid` : sql``}) as committed,
@@ -56,14 +59,16 @@ export async function evaluateBudgets(
           where c.owner_id = ${ownerId} and c.type = 'estimated' and c.nature = ${nature} and (c.amount is null or c.currency <> ${b.currency})
             and ${OPEN} and ${scopeReq}) as unknown_open`)).rows;
     const spent = n(agg?.spent);
+    // Présumé (exécuté sans résultat, peut avoir été facturé) : affiché À PART, mais compté par prudence dans le plafond.
+    const presumed = n(agg?.presumed);
     const committed = n(agg?.committed);
     const limit = Number(b.limit_amount);
     const currencyMismatch = requested !== null && (opts.currency ?? "EUR") !== b.currency;
     const unknownCost = requested === null || currencyMismatch;
-    const projected = unknownCost ? null : Math.round((spent + committed + requested) * 1e6) / 1e6;
+    const projected = unknownCost ? null : Math.round((spent + presumed + committed + requested) * 1e10) / 1e10;
     out.push({
       budgetId: b.id, scope: b.scope, period: b.period, nature: b.nature, targetName: b.target_name,
-      limit, spent, committed, requested, projected, unknownCost, currency: b.currency, currencyMismatch,
+      limit, spent, presumed, committed, requested, projected, unknownCost, currency: b.currency, currencyMismatch,
       exceeded: unknownCost || (projected !== null && projected > limit + 1e-9),
     });
   }

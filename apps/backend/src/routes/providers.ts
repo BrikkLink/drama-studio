@@ -39,6 +39,7 @@ export async function providerRoutes(app: FastifyInstance, { db, providers }: Ap
         models: m.models.length, credentialFields: m.credentialFields.map((f) => ({ ...f })),
         supportsIdempotency: m.supportsIdempotency, supportsCancel: m.supportsCancel, capabilities: { ...m.capabilities }, limits: { ...m.limits },
         usageTerms: m.usageTerms, notes: [...m.notes],
+        evidence: { confirmed: m.evidence.confirmed.map((c) => ({ ...c })), assumptions: [...m.evidence.assumptions] },
         account: acc ? accountInfo(acc, actives.find((c) => c.accountId === acc.id) ?? null) : null,
       };
     });

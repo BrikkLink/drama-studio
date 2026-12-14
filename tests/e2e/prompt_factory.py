@@ -143,6 +143,29 @@ with sync_playwright() as p:
     clip = page.evaluate("() => navigator.clipboard.readText()")
     assert clip.startswith("Portrait de Yasmine") and "⟦" not in clip and "{{" not in clip, clip
 
+    # --- NON-RÉGRESSION (échec intermittent 4.4) : un aperçu n'est jamais montré pour une autre sélection que la sienne
+    # a) toute modification (ici une saisie libre) efface aussitôt l'aperçu affiché
+    page.get_by_label("Saisie : style").fill("pastel")
+    expect(page.get_by_test_id("preview-status")).to_have_count(0)
+    page.get_by_label("Saisie : style").fill("")
+    # b) réponse DÉSORDONNÉE : la 1re demande répond après la 2de → seule la plus récente est affichée
+    import time
+    state = {"n": 0}
+    def slow_first(route):
+        state["n"] += 1
+        if state["n"] == 1:
+            time.sleep(1.5)
+        route.continue_()
+    page.route("**/preview", slow_first)
+    page.get_by_label("Modèle").select_option("")
+    page.get_by_role("button", name="Voir le prompt final").click()          # lente, sans modèle
+    page.get_by_label("Modèle").select_option("simulated-image/image-free")
+    page.get_by_role("button", name="Voir le prompt final").click()          # rapide, avec modèle
+    expect(page.get_by_text("Modèle : Simulé image (gratuit) (simulé)")).to_be_visible()
+    page.wait_for_timeout(2500)                                               # la réponse lente est arrivée entre-temps
+    expect(page.get_by_text("Modèle : Simulé image (gratuit) (simulé)")).to_be_visible()
+    page.unroute("**/preview")
+
     # --- la saisie libre remplace la valeur par défaut
     page.get_by_label("Saisie : style").fill("aquarelle")
     page.get_by_role("button", name="Voir le prompt final").click()

@@ -11,7 +11,7 @@ import { SimulatedBadge, formatMoney } from "./generation";
 
 interface BudgetView {
   id: string; scope: BudgetScope; projectId: string | null; episodeId: string | null; period: BudgetPeriod; nature: CostNature;
-  limitAmount: number; currency: string; targetName: string | null; spent: number; committed: number;
+  limitAmount: number; currency: string; targetName: string | null; spent: number; presumed: number; committed: number;
 }
 type Named = { id: string; name: string };
 
@@ -40,7 +40,7 @@ export function CostsAndBudgets() {
               </div>
               <p className="text-2xl font-bold">{formatMoney(c.actual, c.nature, c.currency)}</p>
               <p className="text-sm text-muted">Engagé (en cours) : {formatMoney(c.estimatedOpen, c.nature, c.currency)}</p>
-              {c.presumed > 0 && <p className="text-sm text-amber-300">dont présumé (exécuté sans résultat) : {formatMoney(c.presumed, c.nature, c.currency)}</p>}
+              {c.presumed > 0 && <p className="text-sm text-amber-300" data-testid="presumed">+ présumé, à part (exécuté sans résultat) : {formatMoney(c.presumed, c.nature, c.currency)}</p>}
               {c.unresolvedUnknown > 0 && <p className="text-sm text-amber-300">{c.unresolvedUnknown} « résultat inconnu » à trancher (coût engagé)</p>}
               {c.unknownCount > 0 && <p className="text-sm text-amber-300">{c.unknownCount} coût(s) non communiqué(s) par le fournisseur</p>}
               {c.nature === "simulated" && <p className="text-xs text-muted">Aucune somme n'a été dépensée.</p>}
@@ -54,7 +54,7 @@ export function CostsAndBudgets() {
         <p className="text-sm text-muted">Une génération qui dépasserait un plafond est bloquée, sauf confirmation explicite. Un budget simulé ne compte que les simulations ; un budget réel, que les vraies dépenses.</p>
         <ul className="space-y-2" data-testid="budget-list">
           {budgets.data?.items.map((b) => {
-            const used = b.spent + b.committed;
+            const used = b.spent + b.presumed + b.committed;
             const pct = Math.min(100, Math.round((used / b.limitAmount) * 100));
             return (
               <li key={b.id} className="rounded-xl border border-line p-3">
@@ -72,7 +72,7 @@ export function CostsAndBudgets() {
                 <div className="mt-2 h-3 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
                   <div className={`h-full ${pct >= 100 ? "bg-red-400" : "bg-brand"}`} style={{ width: `${pct}%` }} />
                 </div>
-                <p className="mt-1 text-sm">{used.toFixed(2)} / {b.limitAmount.toFixed(2)} {b.currency === "USD" ? "$" : "€"} <span className="text-muted">(dépensé {b.spent.toFixed(2)} · engagé {b.committed.toFixed(2)})</span></p>
+                <p className="mt-1 text-sm">{used.toFixed(2)} / {b.limitAmount.toFixed(2)} {b.currency === "USD" ? "$" : "€"} <span className="text-muted">(dépensé {b.spent.toFixed(2)}{b.presumed > 0 ? ` · présumé ${b.presumed.toFixed(2)}` : ""} · engagé {b.committed.toFixed(2)})</span></p>
               </li>
             );
           })}

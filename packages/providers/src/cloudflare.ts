@@ -71,17 +71,33 @@ export function createCloudflareProvider(deps: HttpDeps): GenerationProvider {
       capabilities: { async: false, referenceImages: false, progress: false, reportsActualCost: false, freeConnectionCheck: true },
       limits: {
         maxPromptChars: MAX_PROMPT, maxOutputsPerRequest: 1, requestsPerMinute: 720, freeAllocation: "10 000 neurones par jour (remis à zéro à 0 h UTC)",
-        requestTimeoutSec: Math.round(deps.timeoutMs / 1000), maxResultBytes: deps.maxResponseBytes,
+        requestTimeoutSec: Math.round(deps.timeoutMs / 1000), maxResultBytes: deps.maxResponseBytes, minPollIntervalSec: null,
       },
       network: { hosts: ["api.cloudflare.com"] },
-      usageTerms: "Selon la licence du modèle FLUX.1 schnell (à relire avant tout usage commercial)",
+      usageTerms: "Conditions de Black Forest Labs liées par Cloudflare (bfl.ai/legal/terms-of-service) ; poids du modèle sous licence Apache-2.0 (usage commercial permis selon la fiche du modèle) ; Cloudflare : rétention des données nulle",
       notes: [
         "Pas d'idempotence : une réponse perdue donne « résultat inconnu », jamais un renvoi automatique",
         "Pas d'images de référence pour ce modèle : la cohérence repose sur le texte du prompt",
-        "Taille de sortie non paramétrable ici ; 1024×1024 supposé pour l'estimation (à mesurer)",
         "Offre Workers Free : rien n'est facturé, l'allocation épuisée renvoie une erreur ; l'estimation est au tarif Workers Paid",
         "Coût réel non renvoyé par l'API : coût constaté = estimation publiée",
       ],
+      evidence: {
+        confirmed: [
+          { fact: "POST /client/v4/accounts/{account_id}/ai/run/@cf/black-forest-labs/flux-1-schnell, Authorization: Bearer", source: DOCS, checkedAt: "2026-12-14" },
+          { fact: "prompt 1 à 2048 caractères ; steps ≤ 8, 4 par défaut ; aucun paramètre largeur/hauteur", source: DOCS, checkedAt: "2026-12-14" },
+          { fact: "réponse : image en base64 (exemples officiels en image/jpeg)", source: DOCS, checkedAt: "2026-12-14" },
+          { fact: "0,0000528 $ par tuile 512×512 et 0,0001056 $ par étape (4,80 et 9,60 neurones)", source: PRICING_URL, checkedAt: "2026-12-14" },
+          { fact: "10 000 neurones gratuits par jour (Free et Paid), remis à zéro à 0 h UTC ; au-delà : 0,011 $/1 000 neurones sur Workers Paid, erreur sur Workers Free", source: PRICING_URL, checkedAt: "2026-12-14" },
+          { fact: "720 requêtes/min pour le texte → image", source: "https://developers.cloudflare.com/workers-ai/platform/limits/", checkedAt: "2026-12-13" },
+          { fact: "codes d'erreur 3036, 3040, 3007, 3008, 5007, 3042, 3006, 5035, 3023", source: "https://developers.cloudflare.com/workers-ai/platform/errors/", checkedAt: "2026-12-13" },
+          { fact: "vérification de clé sans génération : GET …/ai/models/search", source: "https://developers.cloudflare.com/api/resources/ai/subresources/models/methods/list/", checkedAt: "2026-12-13" },
+        ],
+        assumptions: [
+          "Sortie de 1024×1024 (4 tuiles) pour l'estimation : la taille n'est pas documentée, à mesurer au premier vrai appel",
+          "Le coût calculé suppose l'offre Workers Paid ; sur Workers Free le coût réel est 0 (dans l'allocation) ou la demande est refusée",
+          "Le paramètre seed des exemples n'est pas transmis (absent de la liste officielle des paramètres)",
+        ],
+      },
       docsUrl: DOCS, verifiedAt: "2026-12-13",
     },
 

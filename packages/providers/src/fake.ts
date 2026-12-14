@@ -115,8 +115,9 @@ export function createFakeProvider(opts: { id: string; label: string; kinds: Gen
       credentialFields: [{ name: "apiKey", label: "Clé de test", secret: true, pattern: "^\\S{6,200}$", help: "fake_ok… pour une clé acceptée" }],
       supportsIdempotency: opts.idempotent ?? true, supportsCancel: true,
       capabilities: { async: opts.kinds.some((k) => k !== "image"), referenceImages: true, progress: true, reportsActualCost: true, freeConnectionCheck: true },
-      limits: { maxPromptChars: 20000, maxOutputsPerRequest: 1, requestsPerMinute: null, freeAllocation: "illimité (simulé)", requestTimeoutSec: 60, maxResultBytes: 10 * 1024 * 1024 },
+      limits: { maxPromptChars: 20000, maxOutputsPerRequest: 1, requestsPerMinute: null, freeAllocation: "illimité (simulé)", requestTimeoutSec: 60, maxResultBytes: 10 * 1024 * 1024, minPollIntervalSec: null },
       network: { hosts: [] }, usageTerms: "Simulation : aucun fichier réel, aucun crédit", notes: ["Adaptateur de test : ne contacte personne"],
+      evidence: { confirmed: [], assumptions: ["Tarifs et comportements entièrement simulés"] },
       docsUrl: null, verifiedAt: null,
     },
 
