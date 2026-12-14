@@ -100,3 +100,9 @@ Tests : `generations.test.ts` (moteur, arrêts simulés à 7 points), `restart.t
 - Tests : `apps/backend/test/media.test.ts` (22, vrai FFmpeg sur `test/fixtures/clip-a.mp4`, `clip-b.mp4`, `broken.mp4`, `corrupt.mp4`) ; `tests/e2e/media.py` (téléphone + PC).
 - Réglages : `MEDIA_TIMEOUT_SEC`, `MEDIA_MAX_MEMORY_MB`, `MEDIA_THREADS`.
 
+## Phase 4.10 — graphe de production
+- Tests : `apps/backend/test/production.test.ts` (14, vrai worker média) ; `tests/e2e/production.py` (téléphone + PC).
+
+## Phase 4.11 — cohérence
+- Tests : `apps/backend/test/coherence.test.ts` (7 ; fixtures `ref-a.png`, `ref-b.png`, `clip-dark.mp4`) ; `tests/e2e/coherence.py`.
+

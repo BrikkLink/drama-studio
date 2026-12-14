@@ -239,3 +239,24 @@ Toutes les routes exigent une session ; toute ressource d'un autre compte répon
 | POST | `/api/media-jobs/:id/cancel` | annulation (409 `job_finished`) |
 | POST | `/api/media-jobs/:id/retry` | relance d'une tâche échouée (409 `not_failed`, `too_many_attempts`) |
 
+## Phase 4.10 — graphe de production
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/api/scenes/:id/production-plan` | aperçu du plan (aucune écriture) |
+| GET / POST | `/api/scenes/:id/productions` | liste / création `{ title?, settings? }` (409 `no_shots`, `production_open`) |
+| GET | `/api/productions/:id` | production, étapes (résultat actif, candidat, historique), événements, coût |
+| POST | `/api/productions/:id/confirm` · `/pause` · `/resume` · `/cancel` | transitions (409 `production_transition`) |
+| POST | `/api/production-tasks/:id/provide` | `{ asset: { assetId, version? } }` — vidéo ou audio du compte (400 `wrong_media_kind` ; 409 `production_not_confirmed`, `not_provided_kind`, `task_not_ready`) |
+| POST | `/api/production-tasks/:id/validate` · `/reject` | décision sur le candidat (409 `nothing_to_validate`) |
+| POST | `/api/production-tasks/:id/redo` | refaire l'étape (409 `task_busy`, `not_redoable`) |
+
+## Phase 4.11 — cohérence
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/api/projects/:id/coherence-profile` | profil (références, seuils, version) + suggestions + seuils par défaut |
+| PUT | `/api/projects/:id/coherence-profile` | `{ references: [{assetId, version?}] (1–12), thresholds?, autoCheck? }` — 400 `wrong_media_kind` |
+| POST | `/api/assets/:id/coherence-check` | `{ projectId, version? }` → tâche `analyze` (409 `no_coherence_profile`, `no_references`) |
+| GET | `/api/assets/:id/coherence-checks` | contrôles d'un fichier |
+
+`GET /api/productions/:id` : chaque étape « vidéo » porte `coherence` (statut, verdict, scores, constats).
+

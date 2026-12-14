@@ -11,6 +11,7 @@ import { loadKeyring } from "./crypto.js";
 import { GenerationEngine, type EngineOptions } from "./engine.js";
 import { LipSyncEngine } from "./lipsync-engine.js";
 import { MediaEngine } from "./media-engine.js";
+import { ProductionEngine } from "./production.js";
 import type { ProvidersContext } from "./providers.js";
 import { LocalStorage } from "./storage.js";
 
@@ -63,7 +64,7 @@ export function createMediaEngine(config: AppConfig, db: Database, rt: Runtime, 
 export function createEngine(config: AppConfig, db: Database, rt: Runtime, extra: Partial<EngineOptions> = {}): GenerationEngine {
   return new GenerationEngine({
     companions: [createLipSyncEngine(config, db, rt, extra.log)],
-    services: [createMediaEngine(config, db, rt, extra.log)],
+    services: [createMediaEngine(config, db, rt, extra.log), new ProductionEngine({ db, tickMs: config.GENERATION_TICK_MS, ...(extra.log ? { log: extra.log } : {}) })],
     db, providers: rt.providers, storage: rt.storage, importer: rt.importer, downloadDir: rt.downloadDir,
     leaseMs: config.GENERATION_LEASE_MS, pollMs: config.GENERATION_POLL_MS, backoffMs: config.GENERATION_BACKOFF_MS,
     submitTimeoutMs: config.GENERATION_SUBMIT_TIMEOUT_MS, attemptTimeoutMs: config.GENERATION_ATTEMPT_TIMEOUT_MS,

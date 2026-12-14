@@ -40,6 +40,8 @@ export function mediaJobInfo(j: JobRow) {
 function refsOf(spec: MediaOp): Array<{ ref: AssetRef; kinds: MediaKind[]; set: (r: AssetRef) => void }> {
   switch (spec.op) {
     case "check": return [{ ref: spec.source, kinds: ["video", "audio", "image"], set: (r) => { spec.source = r; } }];
+    case "analyze": return [{ ref: spec.source, kinds: ["video", "image"], set: (r) => { spec.source = r; } },
+      ...spec.references.map((x, i) => ({ ref: x, kinds: ["video", "image"] as MediaKind[], set: (r: AssetRef) => { spec.references[i] = r; } }))];
     case "trim": return [{ ref: spec.source, kinds: ["video", "audio"], set: (r) => { spec.source = r; } }];
     case "mix_lines": return [{ ref: spec.video, kinds: ["video"], set: (r) => { spec.video = r; } },
       ...spec.lines.map((l) => ({ ref: l.audio, kinds: ["audio"] as MediaKind[], set: (r: AssetRef) => { l.audio = r; } }))];

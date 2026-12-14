@@ -8,7 +8,7 @@ async function handle<T>(res: Response): Promise<T> {
   return body as T;
 }
 
-const send = <T>(method: "POST" | "PATCH", url: string, data?: unknown) =>
+const send = <T>(method: "POST" | "PATCH" | "PUT", url: string, data?: unknown) =>
   fetch(url, {
     method,
     credentials: "same-origin",
@@ -20,6 +20,7 @@ export const api = {
   get: <T>(url: string) => fetch(url, { credentials: "same-origin" }).then((r) => handle<T>(r)),
   post: <T>(url: string, data?: unknown) => send<T>("POST", url, data),
   patch: <T>(url: string, data: unknown) => send<T>("PATCH", url, data),
+  put: <T>(url: string, data: unknown) => send<T>("PUT", url, data),
 };
 
 export const fileUrl = (assetId: string, version: number) => `/api/assets/${assetId}/versions/${version}/file`;

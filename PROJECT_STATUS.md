@@ -1,8 +1,8 @@
 # PROJECT_STATUS
 
 **Mis à jour :** 14/12/2026
-**Phase actuelle :** bloc 4.9 → 4.11 en cours (autorisé par Kuros le 14/12/2026). 4.9 — worker média ✅ construite et testée. 4.8 validée et clôturée.
-**Prochaine étape :** 4.10 graphe de production, puis 4.11 contrôle de cohérence. Aucun moteur réel activé ; le budget de 15 € reste réservé à ton autorisation explicite.
+**Phase actuelle :** bloc 4.9 → 4.11 ✅ terminé (autorisé par Kuros le 14/12/2026) : worker média, graphe de production, contrôle de cohérence — construits et testés, **en attente de validation**. 4.8 clôturée.
+**Prochaine étape :** ta validation du bloc. Puis, sur ton autorisation explicite : jalon « premier plan réel » (budget ≤ 15 €) ou Final Cut (timeline). Aucun moteur réel activé.
 
 **Avancement estimé :** MVP ≈ 63 % · produit complet ≈ 34 % (connecteurs image, vidéo, voix prêts mais jamais exécutés pour de vrai ; production d'épisode et montage à venir)
 
@@ -63,6 +63,10 @@
 | Contrôle technique : décodage complet, format, dimensions, durée, audio, décalage audio / vidéo ; résultat refusé s'il échoue | `media.test.ts`, `media.py` |
 | **Critère 13** : assemblage FFmpeg · **Critère 14** : export vertical 1080 × 1920 (sur fichiers de test) | `media.test.ts`, `media.py` |
 | Limites mémoire / temps / taille, reprise après panne sans doublon, annulation, relance, originaux intacts (SHA-256) | `media.test.ts` |
+| **Graphe de production** : plan présenté et confirmé, étapes dépendantes, validations humaines, export validé (critère 10 sans génération réelle) | `production.test.ts` (14), `production.py` |
+| **Critère 12** : refaire un seul plan sans refaire les autres ; résultats précédents conservés | `production.test.ts`, `production.py` |
+| **Critère 11** : erreur (vidéo corrompue) isolée puis reprise de l'étape | `production.test.ts` |
+| **Cohérence** : palette, lumière, structure face au jeu de référence de la série ; seuils ; contrôle automatique en production ; honnête (pas de reconnaissance de visage) | `coherence.test.ts` (7), `coherence.py` |
 
 ## Migrations
 | Fichier | Contenu |
@@ -79,23 +83,25 @@
 | `0009_cancel_refunds` | issue des annulations + journal des remboursements (ajout seul) — ajouts uniquement |
 | `0010_voice_versions` | fiche vocale versionnée et protégée — ajouts uniquement |
 | `0011_shots_art_direction` | bible artistique, plans, temps de jeu, répliques, historique (7 tables) + `generation_requests.shot_id` — ajouts uniquement |
+| `0015_coherence` | profil de cohérence par série (1 table) ; contrainte `media_jobs_op` élargie — sans perte |
+| `0014_production_graph` | productions, étapes, résultats, historique (4 tables) — ajouts uniquement |
 | `0013_media_worker` | file du worker média + historique (2 tables) — ajouts uniquement |
 | `0012_lipsync_performance` | pistes labiales, performances, tâches de lip sync + historique (4 tables) ; 8 colonnes sur `dialogue_lines` avec valeurs neutres — ajouts uniquement |
 
-Vérifiées : base vide → 0013 ; bases en 0003, 0006 et 0011 remplies → 0013 (tests) ; copie de la production simulée → 0013 le 14/12/2026 (9 tables d'origine identiques octet pour octet, 2ᵉ exécution sans effet, production intacte, copie supprimée).
+Vérifiées : base vide → 0015 ; bases en 0003, 0006 et 0011 remplies → 0015 (tests) ; copie de la production simulée → 0015 le 14/12/2026 (9 tables d'origine identiques octet pour octet, 2ᵉ exécution sans effet, production intacte, copie supprimée).
 
 ## Tests (dernier passage : 14/12/2026)
-- Backend : **437 / 437** — dont `media` 22 · `lipsync` 31 · `staging` 31 · `voice` 26 · `pixverse` 46 · `cancel-refunds` 12 · `real-providers` 56 · `generations` 43 · `isolation` 10 · `migration` 6
-- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` · `voice` · `storyboard` · `performance` · `media` — 14/14 ✅
+- Backend : **458 / 458** — dont `coherence` 7 · `production` 14 · `media` 22 · `lipsync` 31 · `staging` 31 · `voice` 26 · `pixverse` 46 · `cancel-refunds` 12 · `real-providers` 56 · `generations` 43 · `isolation` 10 · `migration` 6
+- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` · `voice` · `storyboard` · `performance` · `media` · `production` · `coherence` — 16/16 ✅
 - Sauvegarde / restauration : ✅ (voir RECOVERY.md)
 - **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle, `drama-credentials` dans son emballage systemd/sudo (testé en direct)
-- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.9 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
+- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.11 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
 
 ## Restant
 - Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
 - Phase 2b : Asset Vault (tags, collections, favoris, nouvelles versions, métadonnées)
 - Export PDF du storyboard (le JSON est fait)
-- Feuille de route (`docs/ROADMAP_PRODUCTION.md`) : 4.10 worker média · 4.10 graphe de production · 4.11 contrôle de cohérence · puis 1er plan réel (budget ≤ 15 €, sur ton accord)
+- Feuille de route (`docs/ROADMAP_PRODUCTION.md`) : 4.11 worker média · 4.10 graphe de production · 4.11 contrôle de cohérence · puis 1er plan réel (budget ≤ 15 €, sur ton accord)
 - Vraies générations Cloudflare / Hugging Face / PixVerse / voix (critères 7, 8) à faire sur la VM avec ton accord
 - Phases 6 à 8 : production automatisée, Final Cut (timeline), stabilisation
 - Avant mise en ligne : les 4 correctifs listés dans le dossier de préproduction (clés B2 dans backup.env, accès aux métadonnées Oracle, état « dernière sauvegarde », restauration de contrôle mensuelle)

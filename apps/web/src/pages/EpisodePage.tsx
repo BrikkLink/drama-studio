@@ -134,6 +134,7 @@ export function EpisodePage() {
                     </ul>
                   )}
                   <ScenePlans sceneId={sc.id} />
+                  <Link to={`/scenes/${sc.id}/production`} className="btn-ghost mt-2 min-h-12 w-full text-sm">Produire la scène « {sc.title} »</Link>
                 </li>
               ))}
             </ol>

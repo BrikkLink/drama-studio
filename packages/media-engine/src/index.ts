@@ -9,9 +9,9 @@
  *  - Les fichiers sources sont lus, jamais écrits.
  */
 import { spawn } from "node:child_process";
-import { access, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { outputSize, toSrt, type MediaInfo, type MediaOp, type OutputFormat } from "@drama/shared";
+import { COHERENCE_SIZE, outputSize, toSrt, type MediaInfo, type MediaOp, type OutputFormat } from "@drama/shared";
 
 export interface ProcessLimits { timeoutMs: number; maxMemoryMb: number; threads: number; maxOutputBytes: number }
 export interface ProcessResult { code: number | null; stdout: string; stderrTail: string; killed: boolean; spawnError: string | null }
@@ -109,7 +109,7 @@ function normalizeVideo(label: string, f: OutputFormat, trim?: { s: number; e: n
  * Traduit une opération validée en arguments FFmpeg. `inputs` suit l'ordre des références de l'opération.
  * Le fichier de sortie est un nom créé par le serveur dans le dossier de travail.
  */
-export function buildCommand(spec: Exclude<MediaOp, { op: "check" }>, inputs: ResolvedInput[], outBase: string, limits: ProcessLimits): BuiltCommand {
+export function buildCommand(spec: Exclude<MediaOp, { op: "check" | "analyze" }>, inputs: ResolvedInput[], outBase: string, limits: ProcessLimits): BuiltCommand {
   const common = ["-nostdin", "-hide_banner", "-v", "error", "-n"];
   const tail = (out: string) => ["-threads", String(limits.threads), "-fs", String(limits.maxOutputBytes), "-map_metadata", "-1", out];
   const warnings: string[] = [];
@@ -210,4 +210,21 @@ export async function execute(cmd: BuiltCommand, cwd: string, limits: ProcessLim
     if (/Cannot allocate memory|out of memory/i.test(r.stderrTail)) throw new MediaFailure("media_failed", "Mémoire insuffisante pour ce traitement", true);
     throw new MediaFailure("media_failed", "FFmpeg a refusé ou échoué ce traitement");
   }
+}
+
+/**
+ * Image RVB 8 bits 64 × 64 d'un instant d'une vidéo (ou d'une image fixe), pour les mesures de cohérence.
+ * Écrite dans le dossier de travail puis relue ; l'image est réduite au carré (même traitement pour tous).
+ */
+export async function rgbFrame(file: string, tMs: number | null, cwd: string, limits: ProcessLimits, name: string): Promise<Uint8Array> {
+  if (!/^[a-z0-9_-]{1,40}$/.test(name)) throw new MediaFailure("invalid_request", "Nom de fichier refusé");
+  const out = path.join(cwd, `${name}.rgb`);
+  const r = await runProcess("ffmpeg", ["-nostdin", "-hide_banner", "-v", "error", "-n", ...(tMs !== null ? ["-ss", (tMs / 1000).toFixed(3)] : []), "-i", file,
+    "-frames:v", "1", "-vf", `scale=${COHERENCE_SIZE}:${COHERENCE_SIZE}:flags=area,format=rgb24`, "-f", "rawvideo", out], { cwd, limits });
+  if (r.spawnError) throw new MediaFailure("ffmpeg_missing", "FFmpeg est introuvable sur ce serveur", false);
+  if (r.killed) throw new MediaFailure("timeout", "Extraction d'image trop longue", true);
+  if (r.code !== 0) throw new MediaFailure("unreadable_input", "Image impossible à extraire");
+  const buf = await readFile(out);
+  if (buf.length !== COHERENCE_SIZE * COHERENCE_SIZE * 3) throw new MediaFailure("media_failed", "Image extraite incomplète");
+  return new Uint8Array(buf);
 }

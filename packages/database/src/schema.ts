@@ -1373,7 +1373,7 @@ export const mediaJobs = pgTable("media_jobs", {
   index("media_jobs_owner_idx").on(t.ownerId, t.createdAt),
   index("media_jobs_shot_idx").on(t.shotId),
   index("media_jobs_scene_idx").on(t.sceneId),
-  check("media_jobs_op", sql`${t.op} in ('check', 'trim', 'mix_lines', 'assemble', 'render_final')`),
+  check("media_jobs_op", sql`${t.op} in ('check', 'trim', 'mix_lines', 'assemble', 'render_final', 'analyze')`),
   check("media_jobs_finished", sql`(${t.status} in ('completed', 'failed', 'canceled')) = (${t.finishedAt} is not null)`),
   check("media_jobs_output", sql`${t.outputAssetVersionId} is null or ${t.status} = 'completed'`),
   check("media_jobs_attempts", sql`${t.attemptCount} between 0 and 10 and ${t.maxAttempts} between 1 and 10`),
@@ -1390,3 +1390,122 @@ export const mediaJobEvents = pgTable("media_job_events", {
   at: ts("at").notNull().defaultNow(),
 }, (t) => [index("media_job_events_job_idx").on(t.jobId, t.at)]);
 
+// ============================================================================================================
+// Phase 4.10 — graphe de production (scène → plans → étapes dépendantes)
+// ============================================================================================================
+
+export const productionStatus = pgEnum("production_status", ["draft", "running", "paused", "completed", "canceled"]);
+export const productionTaskStatus = pgEnum("production_task_status", [
+  "blocked", "needs_input", "queued", "running", "awaiting_validation", "validated", "failed", "canceled",
+]);
+export const productionResultStatus = pgEnum("production_result_status", ["candidate", "active", "replaced", "rejected"]);
+
+/**
+ * Production d'une scène : plan de tâches calculé, présenté, CONFIRMÉ par l'utilisateur, puis exécuté.
+ * Le plan (liste des étapes et dépendances) est figé à la confirmation.
+ */
+export const productions = pgTable("productions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "restrict" }),
+  sceneId: uuid("scene_id").notNull().references(() => scenes.id, { onDelete: "restrict" }),
+  title: text("title").notNull(),
+  status: productionStatus("status").notNull().default("draft"),
+  /** Format de sortie et options (format, résolution, i/s, codec, sous-titres). */
+  settings: jsonb("settings").notNull(),
+  /** Avertissements du plan au moment de la confirmation (ressources manquantes, etc.). */
+  planWarnings: jsonb("plan_warnings").notNull().default([]),
+  confirmedAt: ts("confirmed_at"),
+  completedAt: ts("completed_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  index("productions_scene_idx").on(t.sceneId),
+  index("productions_owner_idx").on(t.ownerId, t.createdAt),
+  index("productions_running_idx").on(t.status),
+  check("productions_confirmed", sql`${t.status} = 'draft' or ${t.confirmedAt} is not null`),
+  check("productions_completed", sql`(${t.status} = 'completed') = (${t.completedAt} is not null)`),
+]);
+
+/** Étape du graphe : par plan (vidéo, voix, lip sync, pose des voix) ou par scène (assemblage, rendu). */
+export const productionTasks = pgTable("production_tasks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  productionId: uuid("production_id").notNull().references(() => productions.id, { onDelete: "restrict" }),
+  shotId: uuid("shot_id").references(() => shots.id, { onDelete: "restrict" }),
+  beatId: uuid("beat_id"),
+  key: text("key").notNull(),
+  kind: text("kind").notNull(),
+  label: text("label").notNull(),
+  position: integer("position").notNull(),
+  dependsOn: jsonb("depends_on").notNull().default([]),
+  status: productionTaskStatus("status").notNull().default("blocked"),
+  /** Un résultat doit être validé par l'utilisateur avant de servir aux étapes suivantes. */
+  requiresValidation: boolean("requires_validation").notNull().default(true),
+  /** Le résultat actif d'une étape amont a changé : cette étape doit être refaite. */
+  stale: boolean("stale").notNull().default(false),
+  mediaJobId: uuid("media_job_id").references(() => mediaJobs.id, { onDelete: "restrict" }),
+  attempts: integer("attempts").notNull().default(0),
+  lastErrorCode: text("last_error_code"),
+  lastErrorMessage: text("last_error_message"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("production_tasks_key_uq").on(t.productionId, t.key),
+  index("production_tasks_status_idx").on(t.status),
+  check("production_tasks_kind", sql`${t.kind} in ('video', 'voice', 'lipsync', 'mix', 'scene_assembly', 'render')`),
+  check("production_tasks_attempts", sql`${t.attempts} between 0 and 20`),
+]);
+
+/** Résultats successifs d'une étape : un seul ACTIF ; les précédents restent (remplacés / rejetés). */
+export const productionResults = pgTable("production_results", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  taskId: uuid("task_id").notNull().references(() => productionTasks.id, { onDelete: "restrict" }),
+  version: integer("version").notNull(),
+  assetVersionId: uuid("asset_version_id").references(() => assetVersions.id, { onDelete: "restrict" }),
+  data: jsonb("data"),
+  origin: text("origin").notNull(),
+  mediaJobId: uuid("media_job_id").references(() => mediaJobs.id, { onDelete: "restrict" }),
+  status: productionResultStatus("status").notNull().default("candidate"),
+  note: text("note"),
+  decidedAt: ts("decided_at"),
+  createdAt: createdAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("production_results_uq").on(t.taskId, t.version),
+  uniqueIndex("production_results_one_active").on(t.taskId).where(sql`${t.status} = 'active'`),
+  check("production_results_origin", sql`${t.origin} in ('provided', 'line_audio', 'media_job', 'lipsync_track')`),
+  check("production_results_payload", sql`${t.assetVersionId} is not null or ${t.data} is not null`),
+]);
+
+/** Historique de la production (ajout seul) : changements d'état des étapes, décisions, confirmations. */
+export const productionEvents = pgTable("production_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  productionId: uuid("production_id").notNull().references(() => productions.id, { onDelete: "restrict" }),
+  taskId: uuid("task_id").references(() => productionTasks.id, { onDelete: "restrict" }),
+  fromStatus: text("from_status"),
+  toStatus: text("to_status").notNull(),
+  actor: text("actor").notNull(),
+  note: text("note"),
+  at: ts("at").notNull().defaultNow(),
+}, (t) => [index("production_events_prod_idx").on(t.productionId, t.at)]);
+
+// ============================================================================================================
+// Phase 4.11 — contrôle de cohérence (jeu de référence et seuils par série)
+// ============================================================================================================
+
+/** Profil de cohérence d'une série (projet) : images de référence et seuils. Versionné à chaque modification. */
+export const coherenceProfiles = pgTable("coherence_profiles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "restrict" }),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  version: integer("version").notNull().default(1),
+  thresholds: jsonb("thresholds").notNull(),
+  /** Versions de l'Asset Vault (images ou vidéos) qui forment le jeu de référence. */
+  referenceVersionIds: jsonb("reference_version_ids").notNull(),
+  /** Contrôler automatiquement chaque vidéo fournie à la production. */
+  autoCheck: boolean("auto_check").notNull().default(true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("coherence_profiles_project_uq").on(t.projectId),
+  check("coherence_profiles_version", sql`${t.version} >= 1`),
+]);

@@ -5,6 +5,7 @@
  * le résultat entre dans l'Asset Vault comme une nouvelle ressource.
  */
 import { z } from "zod";
+import { DEFAULT_COHERENCE_THRESHOLDS, coherenceThresholdsSchema } from "./coherence.js";
 
 const uuid = z.string().uuid();
 export const assetRefSchema = z.object({ assetId: uuid, version: z.number().int().positive().optional() }).strict();
@@ -74,11 +75,16 @@ export const mediaOpSchema = z.discriminatedUnion("op", [
     subtitles: z.array(subtitleCueSchema).max(500).default([]), burnSubtitles: z.boolean().default(true),
     loudnessNormalize: z.boolean().default(true),
   }).strict(),
+  /** Phase 4.11 — cohérence visuelle (couleurs, lumière, structure) d'une vidéo ou image face à un jeu de référence. */
+  z.object({
+    op: z.literal("analyze"), source: assetRefSchema, references: z.array(assetRefSchema).min(1).max(12),
+    samples: z.number().int().min(1).max(12).default(5), thresholds: coherenceThresholdsSchema.default(DEFAULT_COHERENCE_THRESHOLDS),
+  }).strict(),
 ]);
 export type MediaOp = z.infer<typeof mediaOpSchema>;
 export type MediaOpName = MediaOp["op"];
 export const MEDIA_OP_LABELS: Record<MediaOpName, string> = {
-  check: "Contrôle technique", trim: "Découpe", mix_lines: "Pose des répliques", assemble: "Assemblage", render_final: "Rendu final",
+  check: "Contrôle technique", analyze: "Contrôle de cohérence", trim: "Découpe", mix_lines: "Pose des répliques", assemble: "Assemblage", render_final: "Rendu final",
 };
 
 export const mediaJobCreateSchema = z.object({

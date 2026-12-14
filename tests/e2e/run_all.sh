@@ -1,9 +1,9 @@
 cd /home/claude/drama-studio
 FX=apps/backend/test/fixtures/
 : > /tmp/e2e_all.log
-for t in mobile_flow character_vault world_builder providers prompt_factory generations real_providers video voice storyboard performance media prompt_factory prompt_factory; do
+for t in mobile_flow character_vault world_builder providers prompt_factory generations real_providers video voice storyboard performance media production coherence prompt_factory prompt_factory; do
   if [ $t = real_providers ] || [ $t = video ]; then E2E_REAL_FAKES=1 bash tests/e2e/dev-stack.sh > /tmp/e2e/stack.log 2>&1; elif [ $t = performance ]; then E2E_FAST_RETRY=1 bash tests/e2e/dev-stack.sh > /tmp/e2e/stack.log 2>&1; else bash tests/e2e/dev-stack.sh > /tmp/e2e/stack.log 2>&1; fi || { echo "$t → pile KO" >> /tmp/e2e_all.log; continue; }
-  case $t in providers|generations|real_providers|video|voice|storyboard|performance|media) a="";; *) a=$FX;; esac
+  case $t in providers|generations|real_providers|video|voice|storyboard|performance|media|production|coherence) a="";; *) a=$FX;; esac
   r=$(timeout 300 python3 tests/e2e/$t.py http://localhost:4173 code-e2e-1234 $a 2>&1 | tail -1)
   echo "$t → $r" >> /tmp/e2e_all.log
 done

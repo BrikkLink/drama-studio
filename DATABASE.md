@@ -180,6 +180,17 @@ Vérifiée : base vide → 0012 ; base en 0011 remplie (plan, temps de jeu, rép
 
 Vérifiée : base vide → 0013 ; copie de la production simulée → 0013 (identique, rejeu sans effet) ; `drizzle-kit generate` : aucune différence.
 
+## Phase 4.10 (migration 0014)
+- Types : `production_status`, `production_task_status`, `production_result_status`.
+- `productions` (compte, projet, scène, titre, statut, réglages figés après confirmation, avertissements du plan, dates de confirmation et de fin) ; transitions contrôlées, jamais supprimée, annulée = figée.
+- `production_tasks` (clé unique par production, type — CHECK liste fermée —, plan, réplique, dépendances, statut, validation requise, « à refaire », tâche média liée) ; structure figée, historique des états.
+- `production_results` (version, fichier ou données, origine — CHECK —, tâche média, statut candidat / actif / remplacé / rejeté) ; contenu immuable ; un seul actif par étape (index unique partiel).
+- `production_events` : ajout seul. TRUNCATE refusé sur les 4 tables.
+
+## Phase 4.11 (migration 0015)
+- `coherence_profiles` : projet (unique), compte, version (≥ 1, +1 à chaque enregistrement), seuils, versions de référence (Asset Vault), contrôle automatique.
+- `media_jobs_op` élargie : ajout de `analyze` (toutes les valeurs existantes restent valides).
+
 ## Tables prévues (phases suivantes)
 asset_tags, collections, collection_items, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 

@@ -240,3 +240,13 @@ Les moteurs IA ne sont que des exécutants. La cohérence vit dans le studio, ve
 - `MediaEngine` (`apps/backend/src/lib/media-engine.ts`) : file `media_jobs`, boucle propre démarrée avec le travailleur (option `services` de `GenerationEngine`), résultat contrôlé puis importé par le circuit unique de l'Asset Vault, dans la même transaction que la fin de tâche.
 - Remplace l'« agent local Windows » du cahier des charges : tout tourne dans le cloud, aucune commande n'est jamais reçue du navigateur.
 
+## Phase 4.10 — graphe de production
+- Détails : [docs/PRODUCTION_GRAPH.md](docs/PRODUCTION_GRAPH.md).
+- `ProductionEngine` : boucle propre (service du travailleur), lit l'état dans PostgreSQL à chaque tour (aucun état en mémoire → reprise naturelle après redémarrage), lance les tâches du worker média par `createMediaJob`, enregistre les résultats en candidats.
+- Invalidation par dépendances transitives : seules les étapes en aval d'un résultat changé sont à refaire.
+
+## Phase 4.11 — contrôle de cohérence
+- Détails : [docs/COHERENCE.md](docs/COHERENCE.md).
+- Mesures pures dans `@drama/shared` (testables sans FFmpeg) ; extraction d'images 64 × 64 par FFmpeg (`rgbFrame`) dans le worker média ; résultat `drama-coherence/1` stocké dans la tâche.
+- Aucune dépendance à un modèle d'IA : les indicateurs sont explicables et reproductibles.
+

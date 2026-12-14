@@ -191,6 +191,22 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "GET /api/media-jobs/:id": { url: `/api/media-jobs/${a.mediaJob}` },
     "POST /api/media-jobs/:id/cancel": { url: `/api/media-jobs/${a.mediaJob}/cancel` },
     "POST /api/media-jobs/:id/retry": { url: `/api/media-jobs/${a.mediaJob}/retry` },
+    "GET /api/scenes/:id/production-plan": { url: `/api/scenes/${a.scene}/production-plan` },
+    "GET /api/scenes/:id/productions": { url: `/api/scenes/${a.scene}/productions` },
+    "POST /api/scenes/:id/productions": { url: `/api/scenes/${a.scene}/productions`, body: {} },
+    "GET /api/productions/:id": { url: `/api/productions/${a.production}` },
+    "POST /api/productions/:id/confirm": { url: `/api/productions/${a.production}/confirm` },
+    "POST /api/productions/:id/pause": { url: `/api/productions/${a.production}/pause` },
+    "POST /api/productions/:id/resume": { url: `/api/productions/${a.production}/resume` },
+    "POST /api/productions/:id/cancel": { url: `/api/productions/${a.production}/cancel` },
+    "POST /api/production-tasks/:id/provide": { url: `/api/production-tasks/${a.prodTask}/provide`, body: { asset: { assetId: b.video } } },
+    "POST /api/production-tasks/:id/validate": { url: `/api/production-tasks/${a.prodTask}/validate` },
+    "POST /api/production-tasks/:id/reject": { url: `/api/production-tasks/${a.prodTask}/reject` },
+    "POST /api/production-tasks/:id/redo": { url: `/api/production-tasks/${a.prodTask}/redo` },
+    "GET /api/projects/:id/coherence-profile": { url: `/api/projects/${a.project}/coherence-profile` },
+    "PUT /api/projects/:id/coherence-profile": { url: `/api/projects/${a.project}/coherence-profile`, body: { references: [{ assetId: b.image }] } },
+    "POST /api/assets/:id/coherence-check": { url: `/api/assets/${a.video}/coherence-check`, body: { projectId: b.project } },
+    "GET /api/assets/:id/coherence-checks": { url: `/api/assets/${a.video}/coherence-checks` },
   };
 }
 
@@ -273,6 +289,9 @@ function bodyAttacks(): Array<{ name: string; method: string; url: string; body:
     { name: "tâche média rattachée au plan de A", method: "POST", url: "/api/media-jobs", body: { idempotencyKey: "attaque-media-03", shotId: a.shot, spec: { op: "check", source: { assetId: b.video } } } },
     { name: "tâche média rattachée au projet de A", method: "POST", url: "/api/media-jobs", body: { idempotencyKey: "attaque-media-04", projectId: a.project, spec: { op: "check", source: { assetId: b.video } } } },
     { name: "tâches média de la scène de A", method: "GET", url: `/api/media-jobs?sceneId=${a.scene}`, body: undefined },
+    { name: "image de A dans mon jeu de référence", method: "PUT", url: `/api/projects/${b.project}/coherence-profile`, body: { references: [{ assetId: a.image }] } },
+    { name: "contrôle de ma vidéo avec le profil de A", method: "POST", url: `/api/assets/${b.video}/coherence-check`, body: { projectId: a.project } },
+    { name: "ma vidéo fournie à une étape de A", method: "POST", url: `/api/production-tasks/${a.prodTask}/provide`, body: { asset: { assetId: b.video } } },
     { name: "audio de A sur sa propre réplique", method: "PATCH", url: `/api/beats/${b.beat}`, body: { line: { audio: { assetId: a.audio } } } },
     { name: "sa réplique continue une réplique de A", method: "PATCH", url: `/api/beats/${b.beat}`, body: { line: { continuesFromBeatId: a.beat } } },
     { name: "direction de jeu pour le personnage de A", method: "POST", url: `/api/shots/${b.shot}/performances`, body: { directions: { characters: { [a.character]: { posture: "x" } } } } },
@@ -302,6 +321,8 @@ async function snapshotA() {
     performance: await get(`/api/shots/${a.shot}/performance`),
     lipJob: await get(`/api/lipsync-jobs/${a.lipJob}`),
     mediaJob: await get(`/api/media-jobs/${a.mediaJob}`),
+    production: await get(`/api/productions/${a.production}`),
+    coherence: await get(`/api/projects/${a.project}/coherence-profile`),
   });
 }
 
@@ -370,6 +391,13 @@ beforeAll(async () => {
     // Phase 4.9 : une vidéo et une tâche média.
     store.video = await upload(env.app, cookie, "clip-b.mp4");
     store.mediaJob = (await call(cookie, "POST", "/api/media-jobs", { idempotencyKey: `media-${who}-000001`, spec: { op: "check", source: { assetId: store.video } } })).json().job.id;
+    // Phase 4.10 : production confirmée de la scène, étape « vidéo » à fournir.
+    const prod = (await call(cookie, "POST", `/api/scenes/${store.scene}/productions`, {})).json();
+    store.production = prod.production.id;
+    store.prodTask = prod.tasks[0].id;
+    await call(cookie, "POST", `/api/productions/${store.production}/confirm`);
+    // Phase 4.11 : profil de cohérence de la série.
+    await call(cookie, "PUT", `/api/projects/${store.project}/coherence-profile`, { references: [{ assetId: store.image }] });
   }
   // Passkey de A, insérée directement (la création réelle exige un authentificateur, testée en E2E).
   a.passkey = "cGFzc2tleS1kZS1h";

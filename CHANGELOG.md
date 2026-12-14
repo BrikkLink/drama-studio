@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.0 — 15/12/2026 — Phase 4.11 : contrôle de cohérence
+- **Cohérence visuelle** mesurée localement (palette HSV, lumière, structure dHash) face au **jeu de référence de la série** ; seuils réglables ; aucun modèle téléchargé ; affiché clairement : ce n'est pas une reconnaissance de visage.
+- Profil par projet, versionné (ancienne version dans le journal) ; suggestions tirées des références validées et de la bible.
+- Contrôle d'une vidéo à la demande et **automatiquement pour chaque vidéo fournie en production**, avant ta validation (informe, ne bloque pas).
+- Opération fermée `analyze` du worker média ; migration **0015** (1 table ; contrainte `media_jobs_op` élargie).
+- **Changements de comportement signalés** : la liste des opérations du worker média contient `analyze` ; une vidéo fournie en production déclenche un contrôle si le profil le demande ; `api.put` côté web.
+
+## 0.14.0 — 15/12/2026 — Phase 4.10 : graphe de production
+- **Production d'une scène** : plan d'étapes (vidéo du plan, voix, lip sync, pose des voix, assemblage, rendu final) présenté avec le coût (0 €) puis **confirmé** par l'utilisateur.
+- Étapes dépendantes, résultats versionnés (un actif, les autres conservés), validations humaines, export validé = production terminée.
+- **Refaire un seul plan** sans toucher aux autres (critère 12) ; audio de réplique et pistes labiales suivis ; échec isolé, relance, pause, annulation.
+- Sous-titres du rendu final tirés automatiquement des dialogues.
+- Page `/scenes/:id/production` téléphone + PC ; migration **0014** (ajouts seuls).
+- **Changements de comportement signalés** : le travailleur démarre aussi la boucle du graphe de production ; la création d'une tâche média est partagée (`createMediaJob`) ; nouveaux 409 lisibles des garde-fous de production ; lien « Produire la scène » sur l'épisode.
+
 ## 0.13.0 — 14/12/2026 — Phase 4.9 : worker média (FFmpeg réel, local)
 - Phase 4.8 validée par Kuros (14/12/2026) et clôturée.
 - **Worker média** : opérations fermées `check`, `trim`, `mix_lines`, `assemble`, `render_final` traduites par le serveur en arguments FFmpeg ; aucun shell, aucune commande venant du navigateur.

@@ -349,4 +349,6 @@ export * from "./generations.js";
 export * from "./staging.js";
 export * from "./lipsync.js";
 export * from "./performance.js";
+export * from "./coherence.js";
 export * from "./media-ops.js";
+export * from "./production.js";

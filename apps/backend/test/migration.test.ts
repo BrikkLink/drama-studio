@@ -48,7 +48,11 @@ const NEW_TABLES = ["budget_overrides", "budgets", "character_voice_versions", "
   // 0012 (phase 4.8) : lip sync et performance.
   "lipsync_tracks", "shot_performances", "lipsync_jobs", "lipsync_job_events",
   // 0013 (phase 4.9) : worker média.
-  "media_jobs", "media_job_events"].sort();
+  "media_jobs", "media_job_events",
+  // 0014 (phase 4.10) : graphe de production.
+  "productions", "production_tasks", "production_results", "production_events",
+  // 0015 (phase 4.11) : cohérence.
+  "coherence_profiles"].sort();
 
 describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
   let before: Awaited<ReturnType<typeof fingerprints>>;

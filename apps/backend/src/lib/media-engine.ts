@@ -13,8 +13,8 @@ import { createReadStream } from "node:fs";
 import { mkdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { and, assetVersions, assets, eq, inArray, isNull, mediaJobs, sql, type Database } from "@drama/database";
-import { MediaFailure, buildCommand, decodeErrors, execute, probe, type ProcessLimits, type ResolvedInput } from "@drama/media-engine";
-import { MEDIA_OP_LABELS, evaluateQc, outputSize, type MediaExpectations, type MediaOp } from "@drama/shared";
+import { MediaFailure, buildCommand, decodeErrors, execute, probe, rgbFrame, type ProcessLimits, type ResolvedInput } from "@drama/media-engine";
+import { COHERENCE_SIZE, MEDIA_OP_LABELS, evaluateCoherence, evaluateQc, frameStats, outputSize, type MediaExpectations, type MediaOp } from "@drama/shared";
 import type { AssetImporter } from "./asset-import.js";
 import type { LocalStorage } from "./storage.js";
 
@@ -118,6 +118,23 @@ export class MediaEngine {
       const errs = await decodeErrors(inputs[0]!.path, work, this.o.limits);
       const report = evaluateQc(inputs[0]!.info, errs, spec.expect ?? {});
       await this.finish(job, "completed", "worker", report.ok ? "contrôle réussi" : "contrôle : anomalies relevées", { result: { qc: report, warnings: [] } });
+      return;
+    }
+    if (spec.op === "analyze") {
+      const [src, ...refs] = inputs as [ResolvedInput, ...ResolvedInput[]];
+      const times = (i: ResolvedInput, n: number) => {
+        const d = i.info.video?.durationMs ?? i.info.durationMs ?? 0;
+        // Image fixe (ou durée inconnue) : une seule image ; vidéo : instants régulièrement répartis.
+        if (!i.info.video || i.info.video.codec === "png" || d <= 0) return [null];
+        return Array.from({ length: n }, (_, k) => Math.round(((k + 0.5) / n) * d));
+      };
+      const S = COHERENCE_SIZE;
+      const frames = [];
+      for (const [k, t] of times(src, spec.samples).entries()) frames.push({ tMs: t, stats: frameStats(await rgbFrame(src.path, t, work, this.o.limits, `s${k}`), S, S) });
+      const refStats = [];
+      for (const [k, r] of refs.entries()) refStats.push(frameStats(await rgbFrame(r.path, times(r, 1)[0] ?? null, work, this.o.limits, `r${k}`), S, S));
+      const report = evaluateCoherence(frames, refStats, spec.thresholds);
+      await this.finish(job, "completed", "worker", report.verdict === "ok" ? "cohérence : conforme" : "cohérence : dérive relevée", { result: { coherence: report, warnings: [] } });
       return;
     }
     const cmd = buildCommand(spec, inputs, path.join(work, "out"), this.o.limits);

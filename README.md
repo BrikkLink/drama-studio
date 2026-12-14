@@ -3,7 +3,7 @@
 Studio personnel de production audiovisuelle assistée par IA (mini-séries, films courts, contenus verticaux).
 100 % cloud, piloté depuis un smartphone (PWA installable).
 
-**Statut : Phase 4.9 — worker média (FFmpeg réel en opérations fermées : contrôle technique, découpe, pose des voix, assemblage, export vertical 1080 × 1920 sous-titré) ; bloc 4.9 → 4.11 en cours.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Statut : bloc 4.9 → 4.11 terminé — worker média (FFmpeg réel), graphe de production d'une scène, contrôle de cohérence de la série ; en attente de validation.** Voir [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Ce qui fonctionne aujourd'hui
 - Compte administrateur (le 1er inscrit), connexion par session sécurisée
@@ -22,6 +22,8 @@ Studio personnel de production audiovisuelle assistée par IA (mini-séries, fil
 - Mise en scène : bible artistique de chaque série (plusieurs styles possibles), plans avec caméra et durée, jeu pas à pas (actions, regards, réactions, gestes, expressions, répliques), continuité contrôlée, plans verrouillables, export JSON du storyboard
 - Performance des personnages : répliques avec audio (durée mesurée), pistes labiales (visèmes), regard, clignements, gestes, interruptions, contrôles de cohérence, aperçu schématique, versions verrouillables ; lip sync **simulé** (aucune vidéo, aucun moteur réel)
 - Worker média : vrais fichiers vidéo produits localement par FFmpeg (assemblage, rendu 9:16 / 16:9 / carré, sous-titres), contrôlés avant d'entrer dans l'Asset Vault ; originaux jamais modifiés
+- Production d'une scène : plan d'étapes confirmé par toi, vidéos fournies, voix posées, scène assemblée et exportée en vertical sous-titré ; refaire un seul plan sans toucher aux autres
+- Cohérence de la série : chaque vidéo comparée au jeu de référence (couleurs, lumière, cadrage) avant ta validation — sans reconnaissance de visage
 - Une seule application responsive : téléphone (S26) et Chrome sur PC
 - Dashboard avec chiffres réels uniquement
 
@@ -36,4 +38,6 @@ Voir [DEVELOPMENT.md](DEVELOPMENT.md).
 - [docs/RECOVERY.md](docs/RECOVERY.md) — sauvegardes, restauration, clés maîtresses
 - [docs/LIP_SYNC.md](docs/LIP_SYNC.md) · [docs/CHARACTER_PERFORMANCE.md](docs/CHARACTER_PERFORMANCE.md) · [docs/LIP_SYNC_PROVIDERS.md](docs/LIP_SYNC_PROVIDERS.md) · [docs/PHASE_4_8_REPORT.md](docs/PHASE_4_8_REPORT.md)
 - [docs/MEDIA_WORKER.md](docs/MEDIA_WORKER.md) · [docs/PHASE_4_9_REPORT.md](docs/PHASE_4_9_REPORT.md)
+- [docs/PRODUCTION_GRAPH.md](docs/PRODUCTION_GRAPH.md) · [docs/PHASE_4_10_REPORT.md](docs/PHASE_4_10_REPORT.md)
+- [docs/COHERENCE.md](docs/COHERENCE.md) · [docs/PHASE_4_11_REPORT.md](docs/PHASE_4_11_REPORT.md)
 - [docs/ROADMAP_PRODUCTION.md](docs/ROADMAP_PRODUCTION.md) — feuille de route de production audiovisuelle
