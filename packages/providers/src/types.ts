@@ -26,11 +26,50 @@ export interface ModelSpec {
   pricing: PriceRule | null;
 }
 
+/** Champ d'identifiant demandé à l'utilisateur. Seuls les champs `secret` sont considérés comme sensibles, mais TOUS sont chiffrés. */
+export interface CredentialField {
+  name: "apiKey" | "accountId";
+  label: string;
+  secret: boolean;
+  /** Format attendu (expression régulière, ancrée). */
+  pattern: string;
+  help: string;
+}
+
+/** Capacités déclarées explicitement : le studio ne suppose rien d'autre. */
+export interface ProviderCapabilities {
+  /** Tâches asynchrones (identifiant distant + interrogation) ou réponse immédiate. */
+  async: boolean;
+  /** Images de référence acceptées en entrée. */
+  referenceImages: boolean;
+  /** Le fournisseur renvoie une progression réelle. */
+  progress: boolean;
+  /** Le fournisseur renvoie le coût réellement facturé. */
+  reportsActualCost: boolean;
+  /** Vérification de la clé sans rien générer ni consommer. */
+  freeConnectionCheck: boolean;
+}
+
+/** Limites déclarées explicitement (publiées par le fournisseur ou imposées par l'adaptateur). */
+export interface ProviderLimits {
+  maxPromptChars: number;
+  maxOutputsPerRequest: number;
+  /** Débit publié par le fournisseur (null = non publié). */
+  requestsPerMinute: number | null;
+  /** Offre gratuite publiée, en clair (null = aucune). */
+  freeAllocation: string | null;
+  /** Délai maximal qu'un appel peut prendre avant d'être abandonné par l'adaptateur. */
+  requestTimeoutSec: number;
+  /** Taille maximale d'un fichier reçu. */
+  maxResultBytes: number;
+}
+
 export interface ProviderManifest {
   id: string;
   label: string;
   kinds: GenerationKind[];
-  auth: "api_key" | "none";
+  auth: "api_key" | "account_and_key" | "none";
+  credentialFields: CredentialField[];
   /** true = adaptateur de test : ne contacte personne, ne génère rien de réel, ne coûte rien. */
   simulated: boolean;
   models: ModelSpec[];
@@ -38,13 +77,21 @@ export interface ProviderManifest {
   supportsIdempotency: boolean;
   /** Le fournisseur sait annuler une tâche en cours. */
   supportsCancel: boolean;
+  capabilities: ProviderCapabilities;
+  limits: ProviderLimits;
+  /** Seuls hôtes que l'adaptateur contacte (aucune URL fournie par un utilisateur ou une réponse). */
+  network: { hosts: string[] };
+  /** Conditions d'usage connues (commercial, mentions…), en clair ; null = à vérifier. */
+  usageTerms: string | null;
+  /** Points à reconfirmer avant activation réelle, limites connues. */
+  notes: string[];
   /** Documentation officielle vérifiée, et date de vérification (ISO). */
   docsUrl: string | null;
   verifiedAt: string | null;
 }
 
 /** Identifiant déchiffré, en mémoire uniquement, le temps d'un appel. */
-export interface Credential { apiKey: string }
+export interface Credential { apiKey: string; accountId?: string }
 
 export type ProviderErrorCode =
   | "timeout" | "network" | "provider_5xx" | "rate_limited" | "quota_exhausted" | "insufficient_credits"
@@ -58,6 +105,15 @@ export interface ProviderError {
   message: string;
   /** Délai conseillé avant un nouvel essai (secondes), si le fournisseur l'indique. */
   retryAfterSec?: number;
+  /**
+   * Ce que l'on sait de l'exécution chez le fournisseur au moment de l'erreur :
+   *  - not_executed : certain que rien n'a été lancé (refus avant traitement, connexion impossible) → nouvel essai sans risque ;
+   *  - executed     : le fournisseur a traité la demande (peut être facturé) mais le résultat est inutilisable ;
+   *  - unknown      : impossible à savoir (délai, connexion coupée, erreur serveur) → chez un fournisseur SANS
+   *                   idempotence, le moteur ne renvoie JAMAIS automatiquement (statut « résultat inconnu »).
+   * Absent = adaptateur idempotent ou erreur sans ambiguïté.
+   */
+  outcome?: "not_executed" | "executed" | "unknown";
 }
 
 export type HealthStatus = { ok: true } | { ok: false; error: ProviderError };

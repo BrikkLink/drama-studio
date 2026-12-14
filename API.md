@@ -131,3 +131,14 @@ Toutes les réponses : `Cache-Control: no-store`. Seuls les fournisseurs simulé
 | PATCH | `/api/budgets/:id` | changer le plafond |
 | POST | `/api/budgets/:id/archive` | archiver (l'historique des coûts reste) |
 | GET | `/api/costs/summary` | coûts réels et simulés **séparés** (`projectId?`, `episodeId?`) |
+
+## Phase 4.4
+| Méthode | Route | Rôle |
+|---|---|---|
+| POST | `/api/generations/:id/resolve-unknown` | trancher un « résultat inconnu » : `{decision:"not_executed"}`, `{decision:"executed"}` ou `{decision:"resubmit", acknowledgeDuplicateRisk:true, confirmBudgetOverride?}` ; une seule fois (409 `already_resolved`) |
+| POST | `/api/generations/:id/retry` | refuse désormais un résultat inconnu non tranché (409 `unknown_outcome_unresolved`) |
+| POST | `/api/provider-accounts` et `…/:id/credentials` | acceptent `accountId` quand le manifeste le demande (400 `credential_field_missing` / `credential_field_format`, sans jamais renvoyer la valeur) |
+| GET | `/api/providers` | expose aussi champs d'identifiant (métadonnées), capacités, limites, idempotence, conditions, notes |
+| POST | `/api/budgets` | accepte `currency` (EUR par défaut, ou USD) |
+| GET | `/api/costs/summary` | une ligne par nature **et** devise, avec `presumed` et `unresolvedUnknown` |
+Nouveaux champs de génération : `outcomeUnknown`, `unknownResolution`, `unknownResolvedAt` ; sources de coût `presumed`, `confirmed`.

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import {
   and, desc, eq, isNull, providerAccounts, providerCredentials, providerModels, type Database,
 } from "@drama/database";
-import { providerError, redactSecret, type GenerationProvider, type ProviderError } from "@drama/providers";
+import { providerError, redactSecret, type Credential, type GenerationProvider, type ProviderError } from "@drama/providers";
 import type { ProviderAccountInfo, ProviderCredentialInfo } from "@drama/shared";
 import { CredentialDecryptError, credentialAad, type Keyring } from "./crypto.js";
 import { HttpError, notFound } from "./errors.js";
@@ -30,6 +30,36 @@ export function requireAdapter(p: ProvidersContext, adapterId: string): Generati
   const a = p.registry.get(adapterId);
   if (!a) throw new HttpError(400, "unknown_adapter", "Fournisseur inconnu ou indisponible sur ce serveur");
   return a;
+}
+
+/**
+ * Vérifie les champs saisis contre le manifeste de l'adaptateur (format attendu, champ requis).
+ * Les messages ne contiennent jamais la valeur saisie.
+ */
+export function credentialFromInput(adapter: GenerationProvider, input: { apiKey: string; accountId?: string }): Credential {
+  const out: Credential = { apiKey: input.apiKey };
+  for (const f of adapter.manifest.credentialFields) {
+    const v = f.name === "apiKey" ? input.apiKey : input.accountId;
+    if (!v) throw new HttpError(400, "credential_field_missing", `Champ requis : ${f.label}`);
+    if (!new RegExp(f.pattern).test(v)) throw new HttpError(400, "credential_field_format", `Format inattendu : ${f.label}`);
+    if (f.name === "accountId") out.accountId = v;
+  }
+  if (input.accountId && !adapter.manifest.credentialFields.some((f) => f.name === "accountId")) {
+    throw new HttpError(400, "credential_field_unexpected", "Ce fournisseur ne demande pas d'identifiant de compte");
+  }
+  return out;
+}
+
+/** Plusieurs champs → un seul texte chiffré (JSON versionné). Une clé seule reste chiffrée telle quelle (compatibilité 4.1). */
+export function encodeCredential(c: Credential): string {
+  return c.accountId ? JSON.stringify({ v: 1, apiKey: c.apiKey, accountId: c.accountId }) : c.apiKey;
+}
+export function decodeCredential(plain: string): Credential {
+  if (plain.startsWith('{"v":1,')) {
+    const o = JSON.parse(plain) as { apiKey: string; accountId?: string };
+    return { apiKey: o.apiKey, ...(o.accountId ? { accountId: o.accountId } : {}) };
+  }
+  return { apiKey: plain };
 }
 
 /** Les 4 derniers caractères suffisent à reconnaître une clé ; pour une clé courte, moins. */
@@ -71,22 +101,23 @@ export async function revokeActive(tx: Tx, accountId: string, userId: string, re
 }
 
 /** Enregistre une nouvelle clé (et révoque l'ancienne) dans la transaction fournie, compte verrouillé. */
-export async function storeCredential(tx: Tx, keyring: Keyring, account: AccountRow, apiKey: string): Promise<CredentialRow> {
+export async function storeCredential(tx: Tx, keyring: Keyring, account: AccountRow, cred: Credential): Promise<CredentialRow> {
   await revokeActive(tx, account.id, account.userId, "replaced");
   const id = randomUUID();
-  const sealed = keyring.seal(apiKey, credentialAad({ id, accountId: account.id, userId: account.userId, adapterId: account.adapterId }));
+  const apiKey = cred.apiKey;
+  const sealed = keyring.seal(encodeCredential(cred), credentialAad({ id, accountId: account.id, userId: account.userId, adapterId: account.adapterId }));
   const [row] = await tx.insert(providerCredentials).values({ id, accountId: account.id, userId: account.userId, last4: last4Of(apiKey), ...sealed }).returning();
   await tx.update(providerAccounts).set({ status: "not_configured", lastErrorCode: null, lastCheckAt: null }).where(eq(providerAccounts.id, account.id));
   return row!;
 }
 
 /** Déchiffre la clé active d'un compte. Une clé illisible (clé maîtresse absente ou différente) ne fuit jamais. */
-export function openCredential(keyring: Keyring, account: AccountRow, c: CredentialRow): string {
+export function openCredential(keyring: Keyring, account: AccountRow, c: CredentialRow): Credential {
   if (!c.ciphertext || !c.iv || !c.authTag) throw new HttpError(409, "credential_revoked", "Clé révoquée");
-  return keyring.open(
+  return decodeCredential(keyring.open(
     { keyVersion: c.keyVersion, keyFingerprint: c.keyFingerprint, ciphertext: c.ciphertext, iv: c.iv, authTag: c.authTag },
     credentialAad({ id: c.id, accountId: account.id, userId: account.userId, adapterId: account.adapterId }),
-  );
+  ));
 }
 
 /** Vérification de connexion (gratuite, sans génération) ; met à jour l'état du compte. */
@@ -97,8 +128,8 @@ export async function checkAccount(db: Database, p: ProvidersContext, account: A
   const cred = await activeCredentialRow(db, account.id, account.userId);
   if (!cred) throw new HttpError(409, "no_credential", "Aucune clé enregistrée pour ce fournisseur");
 
-  let apiKey: string;
-  try { apiKey = openCredential(keyring, account, cred); } catch (e) {
+  let credential: Credential;
+  try { credential = openCredential(keyring, account, cred); } catch (e) {
     if (!(e instanceof CredentialDecryptError)) throw e;
     await db.update(providerAccounts).set({ status: "error", lastErrorCode: "credential_unreadable", lastCheckAt: new Date() }).where(eq(providerAccounts.id, account.id));
     throw new HttpError(409, "credential_unreadable", "Clé illisible (clé maîtresse absente ou différente) : enregistre la clé à nouveau");
@@ -106,7 +137,7 @@ export async function checkAccount(db: Database, p: ProvidersContext, account: A
 
   let result: { ok: boolean; error?: ProviderError };
   try {
-    const h = await adapter.checkConnection({ apiKey });
+    const h = await adapter.checkConnection(credential);
     result = h.ok ? { ok: true } : { ok: false, error: h.error };
   } catch (err) {
     result = { ok: false, error: safeClassify(adapter, err) };
@@ -116,7 +147,7 @@ export async function checkAccount(db: Database, p: ProvidersContext, account: A
     .set({ status, lastErrorCode: result.ok ? null : result.error!.code, lastCheckAt: new Date() })
     .where(eq(providerAccounts.id, account.id));
   // Défense en profondeur : le message renvoyé ne peut pas contenir la clé.
-  if (result.error) result.error = { ...result.error, message: redactSecret(result.error.message, apiKey) };
+  if (result.error) result.error = { ...result.error, message: redactSecret(result.error.message, credential.apiKey) };
   return result;
 }
 
@@ -128,7 +159,7 @@ function safeClassify(adapter: GenerationProvider, err: unknown): ProviderError 
  * Clé utilisable pour un fournisseur précis (servira au moteur de génération, phase 4.3).
  * Un compte en erreur d'authentification, révoqué ou sans clé bloque CE fournisseur seulement.
  */
-export async function resolveUsableCredential(db: Database, p: ProvidersContext, userId: string, adapterId: string): Promise<{ account: AccountRow; apiKey: string }> {
+export async function resolveUsableCredential(db: Database, p: ProvidersContext, userId: string, adapterId: string): Promise<{ account: AccountRow; credential: Credential }> {
   const keyring = requireKeyring(p);
   requireAdapter(p, adapterId);
   const [account] = await db.select().from(providerAccounts)
@@ -137,7 +168,7 @@ export async function resolveUsableCredential(db: Database, p: ProvidersContext,
   if (account.status !== "active") throw new HttpError(409, "provider_blocked", "Fournisseur bloqué : clé absente, refusée ou non vérifiée");
   const cred = await activeCredentialRow(db, account.id, userId);
   if (!cred) throw new HttpError(409, "provider_not_configured", "Fournisseur non configuré");
-  try { return { account, apiKey: openCredential(keyring, account, cred) }; } catch (e) {
+  try { return { account, credential: openCredential(keyring, account, cred) }; } catch (e) {
     if (e instanceof CredentialDecryptError) throw new HttpError(409, "credential_unreadable", "Clé illisible : enregistre la clé à nouveau");
     throw e;
   }

@@ -79,7 +79,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ------------------------------------------------------------------ fournisseur
 
-export function createFakeProvider(opts: { id: string; label: string; kinds: GenerationKind[]; stateFile?: string }): GenerationProvider {
+export function createFakeProvider(opts: { id: string; label: string; kinds: GenerationKind[]; stateFile?: string; idempotent?: boolean }): GenerationProvider {
   const store = opts.stateFile ? fileStore(opts.stateFile) : memoryStore(opts.id);
   const price = { image: { unit: "image" as const, amount: 0.04 }, video: { unit: "second" as const, amount: 0.05 }, voice: { unit: "1k_chars" as const, amount: 0.03 } };
   const models: ModelSpec[] = opts.kinds.flatMap((kind) => [
@@ -112,7 +112,12 @@ export function createFakeProvider(opts: { id: string; label: string; kinds: Gen
   const provider: GenerationProvider = {
     manifest: {
       id: opts.id, label: opts.label, kinds: opts.kinds, auth: "api_key", simulated: true, models,
-      supportsIdempotency: true, supportsCancel: true, docsUrl: null, verifiedAt: null,
+      credentialFields: [{ name: "apiKey", label: "Clé de test", secret: true, pattern: "^\\S{6,200}$", help: "fake_ok… pour une clé acceptée" }],
+      supportsIdempotency: opts.idempotent ?? true, supportsCancel: true,
+      capabilities: { async: opts.kinds.some((k) => k !== "image"), referenceImages: true, progress: true, reportsActualCost: true, freeConnectionCheck: true },
+      limits: { maxPromptChars: 20000, maxOutputsPerRequest: 1, requestsPerMinute: null, freeAllocation: "illimité (simulé)", requestTimeoutSec: 60, maxResultBytes: 10 * 1024 * 1024 },
+      network: { hosts: [] }, usageTerms: "Simulation : aucun fichier réel, aucun crédit", notes: ["Adaptateur de test : ne contacte personne"],
+      docsUrl: null, verifiedAt: null,
     },
 
     async checkConnection(cred: Credential) { return keyBehaviour(cred.apiKey); },

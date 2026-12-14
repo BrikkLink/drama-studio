@@ -129,6 +129,7 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "GET /api/generations/:id": { url: `/api/generations/${a.generation}` },
     "POST /api/generations/:id/cancel": { url: `/api/generations/${a.generation}/cancel` },
     "POST /api/generations/:id/retry": { url: `/api/generations/${a.generation}/retry`, body: { confirmBudgetOverride: true } },
+    "POST /api/generations/:id/resolve-unknown": { url: `/api/generations/${a.generation}/resolve-unknown`, body: { decision: "not_executed" } },
     "PATCH /api/budgets/:id": { url: `/api/budgets/${a.budget}`, body: { limitAmount: 999 } },
     "POST /api/budgets/:id/archive": { url: `/api/budgets/${a.budget}/archive` },
   };

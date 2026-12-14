@@ -674,6 +674,8 @@ export const costNature = pgEnum("cost_nature", ["real", "simulated"]);
 export const budgetScope = pgEnum("budget_scope", ["user", "project", "episode"]);
 export const budgetPeriod = pgEnum("budget_period", ["month", "total"]);
 const money = (name: string) => numeric(name, { precision: 14, scale: 6 });
+/** Montants de coûts : 10 décimales, pour ne jamais arrondir un tarif publié (ex. 0,0006336 $ par image). */
+const costMoney = (name: string) => numeric(name, { precision: 20, scale: 10 });
 
 /** Une demande de génération. Le prompt rendu est figé à la création. */
 export const generationRequests = pgTable("generation_requests", {
@@ -709,6 +711,14 @@ export const generationRequests = pgTable("generation_requests", {
   lastErrorCode: text("last_error_code"),
   lastErrorMessage: text("last_error_message"),
   budgetOverride: boolean("budget_override").notNull().default(false),
+  /**
+   * Phase 4.4 — issue de l'envoi inconnue chez un fournisseur SANS idempotence (réponse perdue, délai, coupure).
+   * Le moteur ne renvoie jamais automatiquement : la demande reste « échouée » jusqu'à une résolution explicite.
+   */
+  outcomeUnknown: boolean("outcome_unknown").notNull().default(false),
+  /** not_executed (rien n'a tourné) · executed (a tourné, résultat perdu, coût confirmé) · resubmitted (relancée, risque de doublon accepté). */
+  unknownResolution: text("unknown_resolution"),
+  unknownResolvedAt: ts("unknown_resolved_at"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   startedAt: ts("started_at"),
@@ -716,6 +726,7 @@ export const generationRequests = pgTable("generation_requests", {
 }, (t): PgTableExtraConfigValue[] => [
   uniqueIndex("generation_requests_idem_uq").on(t.ownerId, t.idempotencyKey),
   uniqueIndex("generation_requests_id_owner_uq").on(t.id, t.ownerId),
+  uniqueIndex("generation_requests_id_nature_uq").on(t.id, t.costNature),
   index("generation_requests_queue_idx").on(t.status, t.nextRunAt),
   index("generation_requests_owner_idx").on(t.ownerId, t.createdAt),
   foreignKey({ name: "generation_requests_project_same_owner_fk", columns: [t.projectId, t.ownerId], foreignColumns: [projects.id, projects.ownerId] }).onDelete("restrict"),
@@ -727,6 +738,8 @@ export const generationRequests = pgTable("generation_requests", {
   check("generation_requests_attempts", sql`${t.attemptCount} between 0 and 50 and ${t.maxAttempts} between 1 and 10 and ${t.manualRetries} between 0 and 20`),
   check("generation_requests_idem_format", sql`char_length(${t.idempotencyKey}) between 8 and 128`),
   check("generation_requests_prompt_len", sql`char_length(${t.renderedPrompt}) between 1 and 20000`),
+  check("generation_requests_unknown_resolution", sql`(${t.unknownResolution} is null or (${t.outcomeUnknown} and ${t.unknownResolution} in ('not_executed','executed','resubmitted')))
+    and ((${t.unknownResolution} is null) = (${t.unknownResolvedAt} is null))`),
 ]);
 
 /** Chaque essai chez le fournisseur. La clé de soumission est enregistrée AVANT l'appel (reprise sans double soumission). */
@@ -798,7 +811,7 @@ export const costRecords = pgTable("cost_records", {
   modelId: text("model_id").notNull(),
   type: costType("type").notNull(),
   nature: costNature("nature").notNull(),
-  amount: money("amount"),
+  amount: costMoney("amount"),
   currency: char("currency", { length: 3 }).notNull().default("EUR"),
   unit: text("unit"),
   quantity: numeric("quantity", { precision: 14, scale: 4 }),
@@ -808,12 +821,15 @@ export const costRecords = pgTable("cost_records", {
   foreignKey({ name: "cost_records_request_same_owner_fk", columns: [t.requestId, t.ownerId], foreignColumns: [generationRequests.id, generationRequests.ownerId] }).onDelete("restrict"),
   foreignKey({ name: "cost_records_attempt_same_request_fk", columns: [t.attemptId, t.requestId], foreignColumns: [generationAttempts.id, generationAttempts.requestId] }).onDelete("restrict"),
   foreignKey({ name: "cost_records_project_same_owner_fk", columns: [t.projectId, t.ownerId], foreignColumns: [projects.id, projects.ownerId] }).onDelete("restrict"),
+  // Phase 4.4 : la nature d'un coût est CELLE de sa demande (réel ↔ simulé), imposée par la base.
+  foreignKey({ name: "cost_records_same_nature_fk", columns: [t.requestId, t.nature], foreignColumns: [generationRequests.id, generationRequests.costNature] }).onDelete("restrict"),
   uniqueIndex("cost_records_one_estimate").on(t.requestId).where(sql`${t.type} = 'estimated'`),
   uniqueIndex("cost_records_one_actual_per_attempt").on(t.attemptId).where(sql`${t.type} = 'actual'`),
   index("cost_records_owner_idx").on(t.ownerId, t.nature, t.createdAt),
   check("cost_records_amount_pos", sql`${t.amount} is null or ${t.amount} >= 0`),
   check("cost_records_actual_has_attempt", sql`(${t.type} = 'actual') = (${t.attemptId} is not null)`),
-  check("cost_records_source", sql`${t.source} in ('published','reported','unknown')`),
+  check("cost_records_source", sql`${t.source} in ('published','reported','unknown','presumed','confirmed')`),
+  check("cost_records_currency", sql`${t.currency} in ('EUR','USD')`),
 ]);
 
 /** Plafonds de dépense. Un budget « real » ne compte que les coûts réels ; « simulated » que les simulés. */
@@ -838,6 +854,7 @@ export const budgets = pgTable("budgets", {
     or (${t.scope} = 'project' and ${t.projectId} is not null and ${t.episodeId} is null)
     or (${t.scope} = 'episode' and ${t.episodeId} is not null and ${t.projectId} is null)`),
   check("budgets_limit_pos", sql`${t.limitAmount} > 0`),
+  check("budgets_currency", sql`${t.currency} in ('EUR','USD')`),
 ]);
 
 /** Dépassement de budget accepté explicitement par l'utilisateur (trace). */

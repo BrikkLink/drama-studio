@@ -46,7 +46,8 @@ export function ProductionPage() {
               <p className="line-clamp-2 text-sm text-muted">{g.prompt}</p>
               <div className="mt-auto flex flex-wrap items-center gap-2 text-sm text-muted">
                 {g.simulated && <SimulatedBadge />}
-                <span>{g.modelId}</span>
+                {g.outcomeUnknown && !g.unknownResolution && <UnknownBadge />}
+                <span>{g.adapterId}/{g.modelId}</span>
                 <span>· {formatMoney(g.estimated.amount, g.estimated.nature, g.estimated.currency)}</span>
                 <span>· {when(g.createdAt)}</span>
               </div>
@@ -83,10 +84,18 @@ export function GenerationPage() {
     onError: (e) => (e instanceof ApiError && e.code === "budget_exceeded" ? setOverBudget(e.message) : setError(errorMessage(e))),
   });
 
+  const resolve = useMutation({
+    mutationFn: (body: Record<string, unknown>) => api.post<{ generation: GenerationDetail }>(`/api/generations/${id}/resolve-unknown`, body),
+    onMutate: () => { setError(null); setOverBudget(null); },
+    onSuccess: refresh,
+    onError: (e) => (e instanceof ApiError && e.code === "budget_exceeded" ? setOverBudget(e.message) : setError(errorMessage(e))),
+  });
+
   if (q.isError) return <><BackLink /><ErrorText error={errorMessage(q.error)} /></>;
   const g = q.data?.generation;
   if (!g) return <BackLink />;
-  const actual = g.costs.find((c) => c.type === "actual");
+  const actuals = g.costs.filter((c) => c.type === "actual");
+  const unresolved = g.outcomeUnknown && !g.unknownResolution;
 
   return (
     <>
@@ -97,16 +106,36 @@ export function GenerationPage() {
           <div className="flex flex-wrap items-center gap-2">
             <GenerationStatusBadge status={g.status} />
             {g.simulated && <SimulatedBadge />}
+            {unresolved && <UnknownBadge />}
             {g.cancelRequested && isOpen(g.status) && <span className="text-sm text-amber-300">Annulation demandée…</span>}
           </div>
           {g.simulated && <p className="text-sm text-muted">Fournisseur simulé : aucun appel externe, aucun crédit consommé.</p>}
           <dl className="grid grid-cols-2 gap-2 text-sm">
             <dt className="text-muted">Tentatives</dt><dd>{g.attemptCount} / {g.maxAttempts}</dd>
             <dt className="text-muted">Coût estimé</dt><dd>{formatMoney(g.estimated.amount, g.estimated.nature, g.estimated.currency)}</dd>
-            <dt className="text-muted">Coût constaté</dt><dd data-testid="actual-cost">{actual ? formatMoney(actual.amount, actual.nature, actual.currency) : "—"}</dd>
+            <dt className="text-muted">Coût constaté</dt>
+            <dd data-testid="actual-cost">{actuals.length === 0 ? "—" : actuals.map((c, i) => (
+              <span key={i} className="block">{formatMoney(c.amount, c.nature, c.currency)}{SOURCE_LABELS[c.source] ? ` · ${SOURCE_LABELS[c.source]}` : ""}{actuals.length > 1 && c.attemptNo ? ` (tentative ${c.attemptNo})` : ""}</span>
+            ))}</dd>
             {g.budgetOverride && <><dt className="text-muted">Budget</dt><dd className="text-amber-300">dépassement confirmé</dd></>}
           </dl>
-          {g.lastErrorMessage && g.status !== "succeeded" && (
+          {unresolved && (
+            <div className="space-y-2 rounded-xl border border-amber-400/60 bg-amber-500/10 p-3" data-testid="unknown-outcome">
+              <p className="flex gap-2 font-semibold text-amber-200"><AlertTriangle size={20} className="shrink-0" />Résultat inconnu</p>
+              <p className="text-sm">La réponse du fournisseur s'est perdue et il ne protège pas contre les doublons : la génération a peut-être eu lieu (et été facturée). Rien n'est relancé tout seul. Vérifie dans ton compte chez le fournisseur, puis choisis :</p>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <button className="btn-ghost" disabled={resolve.isPending} onClick={() => resolve.mutate({ decision: "not_executed" })}>Rien n'a tourné</button>
+                <button className="btn-ghost" disabled={resolve.isPending} onClick={() => resolve.mutate({ decision: "executed" })}>Ça a tourné (perdu)</button>
+                <button className="btn-primary" disabled={resolve.isPending} onClick={() => {
+                  if (confirm("Relancer peut créer un DOUBLON payant si la première génération a bien eu lieu. Le coût présumé de la première sera compté. Relancer quand même ?")) {
+                    resolve.mutate({ decision: "resubmit", acknowledgeDuplicateRisk: true, ...(overBudget ? { confirmBudgetOverride: true } : {}) });
+                  }
+                }}>{overBudget ? "Relancer (dépasser le budget)" : "Relancer quand même"}</button>
+              </div>
+            </div>
+          )}
+          {g.unknownResolution && <p className="text-sm text-muted" data-testid="unknown-resolution">Résultat inconnu tranché : {RESOLUTION_LABELS[g.unknownResolution]}.</p>}
+          {g.lastErrorMessage && g.status !== "succeeded" && !unresolved && (
             <p className="flex gap-2 rounded-xl bg-red-500/15 p-3 text-sm text-red-300"><AlertTriangle size={18} className="shrink-0" />{g.lastErrorMessage}</p>
           )}
           {overBudget && <p role="alert" className="rounded-xl bg-red-500/15 p-3 text-sm text-red-300">{overBudget}</p>}
@@ -116,7 +145,7 @@ export function GenerationPage() {
               onClick={() => { if (confirm("Annuler cette génération ?")) cancel.mutate(); }}><Ban size={20} />Annuler</button>
             {overBudget
               ? <button className="btn-primary" disabled={retry.isPending} onClick={() => retry.mutate(true)}>Dépasser le budget</button>
-              : <button className="btn-primary" disabled={g.status !== "failed" || retry.isPending} onClick={() => retry.mutate(false)}><RotateCcw size={20} />Relancer</button>}
+              : <button className="btn-primary" disabled={g.status !== "failed" || unresolved || retry.isPending} onClick={() => retry.mutate(false)}><RotateCcw size={20} />Relancer</button>}
           </div>
           <h2 className="pt-2 font-semibold">Prompt envoyé</h2>
           <pre className="whitespace-pre-wrap break-words rounded-xl border border-line bg-ink p-3 font-mono text-sm">{g.prompt}</pre>
@@ -168,5 +197,8 @@ export function GenerationPage() {
     </>
   );
 }
+const SOURCE_LABELS: Record<string, string> = { presumed: "présumé (exécutée sans résultat)", confirmed: "confirmé par toi", unknown: "" };
+const RESOLUTION_LABELS = { not_executed: "rien n'a tourné (aucun coût)", executed: "a tourné sans résultat (coût confirmé)", resubmitted: "relancée malgré le risque de doublon" } as const;
+const UnknownBadge = () => <span className="shrink-0 rounded-md bg-amber-500/20 px-2 py-1 text-xs font-semibold text-amber-200">Résultat inconnu</span>;
 const ATTEMPT_LABELS = { submitting: "envoi", running: "en cours", succeeded: "réussie", failed: "échouée", abandoned: "abandonnée" } as const;
 const BackLink = () => <Link to="/production" className="mb-3 inline-flex min-h-12 items-center gap-2 text-muted"><ArrowLeft size={20} />Production Room</Link>;

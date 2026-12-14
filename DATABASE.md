@@ -113,6 +113,12 @@ Ajouts uniquement (7 tables, 6 types, 2 index uniques sur des tables existantes 
 Déclencheurs : `generation_status_guard` (transitions autorisées : queued→preparing|cancelled|failed, preparing→running|queued|failed|cancelled, running→succeeded|failed|queued|cancelled, failed→queued ; écriture automatique de l'historique) et `drama_append_only` (UPDATE / DELETE / TRUNCATE refusés, code 42501).
 Vérifiée : base vide → 0006, et copie de la production simulée 0001 → 0006 (données identiques, nouvelle exécution sans effet, production intacte).
 
+## Phase 4.4 (migration 0007)
+- `generation_requests` : `outcome_unknown` (faux par défaut), `unknown_resolution` (`not_executed` | `executed` | `resubmitted`), `unknown_resolved_at` ; contrainte de cohérence.
+- `cost_records.amount` : `numeric(14,6)` → `numeric(20,10)` (élargissement sans perte) ; `currency` ∈ {EUR, USD} ; `source` accepte aussi `presumed`, `confirmed` ; clé étrangère `(request_id, nature)` → `generation_requests(id, cost_nature)` (index unique ajouté).
+- `budgets.currency` ∈ {EUR, USD}.
+Vérifiée : base vide → 0007 ; base en 0006 remplie (générations, coûts, budget) → 0007, données identiques ; copie de la production simulée 0001 → 0007 (données identiques, production intacte, copie supprimée).
+
 ## Tables prévues (phases suivantes)
 shots, asset_tags, collections, collection_items, shot_characters, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0 — 14/12/2026 — Phase 4.4 : adaptateurs d'images Cloudflare et Hugging Face (testés contre faux serveurs uniquement)
+- Adaptateurs `cloudflare` (FLUX.1 schnell) et `huggingface` écrits d'après la documentation, **désactivés par défaut** (`REAL_PROVIDERS` vide) ; aucune clé réelle, aucun appel réel, aucun crédit
+- Manifestes : capacités, limites, hôtes, conditions et notes déclarés explicitement, contrôlés au démarrage ; identifiants à 2 champs chiffrés ensemble
+- Erreurs classées avec l'état d'exécution (non exécutée / exécutée / inconnue) ; « résultat inconnu » sans renvoi automatique, résolution contrôlée (`resolve-unknown`) ; coût présumé des exécutions sans résultat
+- Un seul circuit Asset Vault (`asset-import.ts`) pour l'import manuel et toutes les générations ; les générations ne touchent jamais aux fiches ni aux versions validées
+- Travailleur séparable (`src/worker.ts`, modèle `drama-worker.service.example`)
+- Migration `0007` : résultat inconnu, nature des coûts imposée par la base, devises, montants à 10 décimales
+- Budgets et résumés par devise, sans conversion inventée
+- Garde réseau des tests au niveau des sockets (TCP, DNS, UDP, proxy local)
+- Interface : identifiants à 2 champs, capacités et limites, avertissement « pas d'idempotence », bandeau « résultat inconnu » et ses 3 décisions, coûts par devise
+- Tests : `real-providers.test.ts` (51), travailleur séparé (restart), migration 0006 → 0007 remplie, `real_providers.py` ; suite 263/263
+- Modifications du fonctionnement existant (justifiées) : `resolveUsableCredential`/`openCredential` renvoient un identifiant structuré ; une réponse « terminée » inutilisable compte un coût présumé par tentative (y compris simulé) ; le test 4.1 « aucun réseau dans providers » devient « un seul point réseau (http.ts), aucun dans les simulateurs » ; `cost_records.amount` élargi
+
 ## 0.7.0 — 13/12/2026 — Phase 4.3 : moteur de génération (fournisseurs simulés uniquement)
 - Migration `0006_generation_engine` (ajouts seuls) : 7 tables, transitions d'état imposées et historique écrit par la base, historique et coûts en ajout seul
 - File dans PostgreSQL (baux, `SKIP LOCKED`, garde de bail) au lieu de Redis/BullMQ — écart justifié dans ARCHITECTURE.md

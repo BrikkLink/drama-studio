@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
 **Mis à jour :** 13/12/2026
-**Phase actuelle :** 4.3 — moteur de génération ✅ terminé (fournisseurs simulés) — **en attente de validation avant la 4.4**
-**Prochaine étape :** 4.4 premier vrai fournisseur, après validation du rapport 4.3 ; en parallèle, mise en ligne Oracle (attend la VM)
+**Phase actuelle :** 4.4 — adaptateurs d'images Cloudflare + Hugging Face ✅ (testés contre faux serveurs, désactivés) — **en attente de validation avant la 4.5**
+**Prochaine étape :** 4.5 PixVerse (vidéo) après validation ; les vraies générations des critères 12 et 13 attendent la VM, tes comptes et ton accord explicite
 
-**Avancement estimé :** MVP ≈ 44 % · produit complet ≈ 22 % (moteur prêt, mais aucun vrai fournisseur branché ; production d'épisode et montage pas commencés)
+**Avancement estimé :** MVP ≈ 48 % · produit complet ≈ 24 % (2 adaptateurs d'images prêts mais jamais exécutés pour de vrai ; vidéo, voix, production d'épisode et montage à venir)
 
 ## Terminé (avec preuve)
 | Fonctionnalité | Preuve |
@@ -29,6 +29,11 @@
 | Reprise après **vrai** redémarrage du backend (SIGKILL pendant une tâche, pendant l'envoi ; SIGTERM ; 8 tâches et 2 arrêts) : 1 exécution, 1 résultat, 1 coût | `restart.test.ts` (4) |
 | Budgets compte / projet / épisode, réel ≠ simulé, blocage, dépassement confirmé, 10 lancements simultanés | `generations.test.ts` |
 | Production Room + coûts et budgets, même application téléphone et Chrome PC | `generations.py` |
+| **Adaptateurs Cloudflare + Hugging Face** : contrat HTTP conforme à la doc, 17 cas d'erreur classés, capacités/limites déclarées — contre faux serveurs | `real-providers.test.ts` |
+| « Résultat inconnu » sans renvoi automatique + résolution contrôlée (3 décisions) | `real-providers.test.ts`, `real_providers.py` |
+| Un seul circuit Asset Vault ; fiches et versions validées jamais modifiées par une génération | `real-providers.test.ts` |
+| Travailleur séparé du backend (kill -9, reprise, arrêt propre) | `restart.test.ts` |
+| Garde réseau des tests (sockets, DNS, UDP, proxy) | `real-providers.test.ts` |
 
 ## Migrations
 | Fichier | Contenu |
@@ -40,21 +45,22 @@
 | `0004_providers_hub` | 3 tables (comptes fournisseurs, clés chiffrées, catalogue) — ajouts uniquement |
 | `0005_prompt_factory` | 2 tables (modèles de prompts, versions) — ajouts uniquement |
 | `0006_generation_engine` | 7 tables (demandes, tentatives, historique, résultats, coûts, budgets, dépassements) + déclencheurs — ajouts uniquement |
+| `0007_generation_unknown_outcome` | résultat inconnu, nature des coûts imposée, devises, montants à 10 décimales — sans perte |
 
-Vérifiées : base vide → 0006 ; copie de la production simulée 0001 → 0006 le 13/12/2026 (données identiques, 2ᵉ exécution sans effet, production intacte, copie supprimée).
+Vérifiées : base vide → 0007 ; base en 0006 remplie → 0007 (test) ; copie de la production simulée 0001 → 0007 le 14/12/2026 (données identiques, 2ᵉ exécution sans effet, production intacte, copie supprimée).
 
 ## Tests (dernier passage : 13/12/2026)
-- Backend : **210 / 210** — `api` 25 · `characters` 35 · `isolation` 10 (92 routes attaquées + 51 attaques par le corps) · `world` 27 · `providers` 30 · `leaks` 7 · `migration` 4 · `prompts` 25 · `generations` 43 · `restart` 4
-- Navigateur (format téléphone) : `mobile_flow.py` ✅ · `character_vault.py` ✅ · `world_builder.py` ✅ · `providers.py` ✅ · `prompt_factory.py` ✅ · `generations.py` ✅ (téléphone + PC)
+- Backend : **263 / 263** — `api` 25 · `characters` 35 · `isolation` 10 (93 routes attaquées + 51 attaques par le corps) · `world` 27 · `providers` 30 · `leaks` 7 · `migration` 5 · `prompts` 25 · `generations` 43 · `restart` 5 · `real-providers` 51
+- Navigateur (format téléphone) : `mobile_flow.py` ✅ · `character_vault.py` ✅ · `world_builder.py` ✅ · `providers.py` ✅ · `prompt_factory.py` ✅ · `generations.py` ✅ · `real_providers.py` ✅ (téléphone + PC) — `prompt_factory.py` : 1 échec intermittent sur 7 passages, non reproduit, à analyser
 - Sauvegarde / restauration : ✅ (voir RECOVERY.md)
 - **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle, `drama-credentials` dans son emballage systemd/sudo (testé en direct)
-- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.3
+- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.4 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
 
 ## Restant
 - Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
 - Phase 2b : Asset Vault (tags, collections, favoris, nouvelles versions, métadonnées)
 - Phase 3 : Prompt Factory, plans (shots), export JSON/PDF du storyboard
-- 4.4–4.6 vrais adaptateurs (Cloudflare, PixVerse, Piper) · 4.7 coûts
+- 4.4 : vraies générations Cloudflare / Hugging Face (critères 12, 13) à faire sur la VM avec ton accord · 4.5–4.6 vrais adaptateurs (Cloudflare, PixVerse, Piper) · 4.7 coûts
 - Phases 5 à 8 : worker média FFmpeg, production, Final Cut, stabilisation
 - Avant mise en ligne : les 4 correctifs listés dans le dossier de préproduction (clés B2 dans backup.env, accès aux métadonnées Oracle, état « dernière sauvegarde », restauration de contrôle mensuelle)
 
@@ -72,3 +78,6 @@ Vérifiées : base vide → 0006 ; copie de la production simulée 0001 → 0006
 - Drizzle ORM au lieu de Prisma · worker média cloud au lieu de l'agent Windows · interface mobile d'abord
 - Moteur : `quota_exhausted` traité comme définitif ; période mensuelle des budgets en UTC ; une seule devise (EUR) ; le travailleur tourne dans le processus du backend (pas de service séparé)
 - Un fournisseur réel sans idempotence ne pourra pas être repris après une réponse perdue : la tentative échoue en « résultat inconnu » (choix volontaire contre la double facturation)
+- Vrais adaptateurs : jamais exécutés contre les vrais services ; taille de sortie Cloudflare (1024²) supposée pour l'estimation ; adresse exacte du routeur Hugging Face à reconfirmer ; comptes Hugging Face gratuits sans crédit inclus
+- Budgets : une seule devise par budget, pas de conversion ; un budget par portée/période/nature (pas un par devise)
+- Résolution « exécutée » ou « relancer » : le coût retenu est l'estimation publiée (le fournisseur ne renvoie pas le coût réel)

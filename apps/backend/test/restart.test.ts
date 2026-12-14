@@ -27,16 +27,33 @@ let server: ChildProcess | null = null;
 let logs = "";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function start() {
+const childEnv = (worker: boolean) => ({
+  PATH: process.env.PATH, NODE_ENV: "development", DATABASE_URL: DB_URL, STORAGE_DIR: path.join(dir, "storage"),
+  WEB_ORIGIN: ORIGIN, API_PORT: String(PORT), API_HOST: "127.0.0.1", ALLOW_REGISTRATION: "true", CREDENTIALS_KEYRING: TEST_KEYRING,
+  SIMULATED_PROVIDER_STATE_DIR: stateDir, GENERATION_WORKER: worker ? "true" : "false", GENERATION_LEASE_MS: String(LEASE_MS), GENERATION_POLL_MS: "50",
+  GENERATION_TICK_MS: "50", GENERATION_BACKOFF_MS: "50,100,150", GENERATION_SUBMIT_TIMEOUT_MS: "1000", GENERATION_RATE_LIMIT_PER_MIN: "10000",
+});
+let workerProc: ChildProcess | null = null;
+let workerLogs = "";
+/** Travailleur AUTONOME (src/worker.ts), sans serveur HTTP, même garde réseau. */
+function startWorker() {
+  workerProc = spawn(process.execPath, ["--import", "tsx", "--import", "./test/network-guard.mjs", "src/worker.ts"], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], env: childEnv(true) });
+  workerProc.stdout!.on("data", (d) => { workerLogs += String(d); });
+  workerProc.stderr!.on("data", (d) => { workerLogs += String(d); });
+  return workerProc;
+}
+async function stopWorker(signal: "SIGKILL" | "SIGTERM") {
+  const w = workerProc!;
+  const exited = new Promise<number | null>((r) => w.once("exit", (code) => r(code)));
+  w.kill(signal);
+  workerProc = null;
+  return exited;
+}
+
+async function start(opts: { worker?: boolean } = {}) {
   // UN SEUL processus (node + chargeur tsx) : SIGKILL tue réellement le serveur et son moteur, sans processus enfant orphelin.
-  server = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], {
-    cwd: ROOT, stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      PATH: process.env.PATH, NODE_ENV: "development", DATABASE_URL: DB_URL, STORAGE_DIR: path.join(dir, "storage"),
-      WEB_ORIGIN: ORIGIN, API_PORT: String(PORT), API_HOST: "127.0.0.1", ALLOW_REGISTRATION: "true", CREDENTIALS_KEYRING: TEST_KEYRING,
-      SIMULATED_PROVIDER_STATE_DIR: stateDir, GENERATION_WORKER: "true", GENERATION_LEASE_MS: String(LEASE_MS), GENERATION_POLL_MS: "50",
-      GENERATION_TICK_MS: "50", GENERATION_BACKOFF_MS: "50,100,150", GENERATION_SUBMIT_TIMEOUT_MS: "1000", GENERATION_RATE_LIMIT_PER_MIN: "10000",
-    },
+  server = spawn(process.execPath, ["--import", "tsx", "--import", "./test/network-guard.mjs", "src/server.ts"], {
+    cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], env: childEnv(opts.worker ?? true),
   });
   server.stdout!.on("data", (d) => { logs += String(d); });
   server.stderr!.on("data", (d) => { logs += String(d); });
@@ -108,6 +125,7 @@ beforeAll(async () => {
   tplImage = (await api("POST", "/api/prompts", { name: "i", category: "portrait", body: "Image de {{character.name}} {{input.s}}", compatibleModels: ["simulated-image/image-free"] })).json().template.id;
 }, 60000);
 afterAll(async () => {
+  if (workerProc) await stopWorker("SIGKILL");
   if (server) await stop("SIGKILL");
   await pool.end();
   await rm(dir, { recursive: true, force: true });
@@ -172,4 +190,24 @@ describe("redémarrages réels du backend", () => {
       expect(await counts(id)).toEqual({ results: 1, actual_costs: 1, attempts: 1 });
     }
   }, 90000);
+
+  it("travailleur SÉPARÉ du backend : l'API seule ne traite rien ; worker tué net puis relancé → 1 exécution ; arrêt propre code 0", async () => {
+    await stop("SIGTERM");
+    await start({ worker: false });
+    const id = await launch(tplVideo, "simulated-media/video-free", "[[polls:30]] travailleur séparé");
+    await sleep(600);
+    expect((await row(id)).status).toBe("queued"); // aucun moteur dans l'API
+    startWorker();
+    await waitFor(id, (r) => r.status === "running");
+    await stopWorker("SIGKILL");
+    startWorker(); // nouveau processus : reprend après expiration du bail
+    expect((await waitFor(id, (r) => r.status === "succeeded", 20000)).status).toBe("succeeded");
+    expect(stats(id)).toEqual({ executions: 1, submitCalls: 1 });
+    expect(await counts(id)).toEqual({ results: 1, actual_costs: 1, attempts: 1 });
+    const id2 = await launch(tplImage, "simulated-image/image-free", "image via travailleur");
+    await waitFor(id2, (r) => r.status === "succeeded");
+    expect(await stopWorker("SIGTERM")).toBe(0);
+    expect(workerLogs).toContain("Travailleur de génération démarré");
+    expect(workerLogs).toContain("Arrêt du travailleur");
+  }, 60000);
 });

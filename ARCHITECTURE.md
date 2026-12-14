@@ -109,3 +109,30 @@ travailleur (dans le backend) :
 
 ### Une seule application
 Les écrans de génération (Aperçu → « Lancer la génération… », Production Room, Réglages → coûts et budgets) utilisent les composants existants ; même code pour le téléphone et Chrome PC (une colonne sur téléphone, deux sur écran large). Aucune refonte graphique.
+
+## Vrais fournisseurs (phase 4.4)
+
+### Activation
+Aucun vrai fournisseur n'existe sur un serveur tant que `REAL_PROVIDERS` (vide par défaut) ne le liste pas. En phase 4.4, ils n'ont été exécutés **que contre de faux serveurs locaux** (`PROVIDER_ENDPOINT_OVERRIDES`, refusé en production et hors boucle locale).
+
+| Adaptateur | Modèle | Idempotence | Prix | Hôtes contactés |
+|---|---|---|---|---|
+| `cloudflare` | FLUX.1 schnell (`@cf/black-forest-labs/flux-1-schnell`), JPEG en base64 | non | publié, en USD : 4,80 neurones/tuile + 9,60/étape × 0,011 $/1 000 → 0,0006336 $ (4 étapes, 1024² supposé) | `api.cloudflare.com` |
+| `huggingface` | FLUX.1 schnell via `hf-inference`, image brute | non | **non publié** → « non communiqué » | `router.huggingface.co`, `huggingface.co` |
+
+Chaque adaptateur **déclare explicitement** (et un contrôle au démarrage refuse un manifeste incomplet) : capacités (asynchrone, images de référence, progression, coût réel renvoyé, vérification gratuite), limites (prompt, sorties, débit publié, offre gratuite, délai, taille de fichier), hôtes contactés, conditions d'usage, points à reconfirmer, documentation et date de vérification. Les identifiants à plusieurs champs (Account ID + jeton Cloudflare) sont vérifiés contre le manifeste et **chiffrés ensemble**.
+
+### Classement des erreurs et « résultat inconnu »
+Chaque erreur d'un vrai adaptateur dit ce que l'on sait de l'exécution : `not_executed` (refus avant traitement, connexion impossible), `executed` (traitée mais inutilisable : coût **présumé** compté, nouvel essai assumé) ou `unknown` (délai, coupure, 5xx). Chez un fournisseur **sans idempotence**, une issue `unknown`, un délai de soumission dépassé ou un arrêt brutal après l'envoi donnent le statut **« résultat inconnu »** : aucun renvoi automatique, le coût estimé reste engagé dans les budgets, et l'utilisateur tranche (`not_executed` → aucun coût · `executed` → coût confirmé · `resubmit` → acceptation explicite du risque de doublon, coût présumé compté, nouvelle tentative avec une nouvelle clé). Le compteur d'envois noté avant l'appel permet de distinguer « jamais envoyé » (renvoi sans risque) de « peut-être reçu ».
+
+### Un seul circuit Asset Vault
+`lib/asset-import.ts` est le **seul** chemin d'entrée d'un fichier : import manuel et résultats de génération (simulés ou réels) y passent à l'identique (format réel, tailles maximales, ffprobe, stockage adressé par contenu, doublons). Une génération ne crée que des assets **en brouillon** : elle ne touche jamais aux personnages, décors, références, versions validées ni versions de prompts (instantané avant/après testé).
+
+### Travailleur séparable
+`lib/runtime.ts` fabrique le même moteur pour l'API et pour `src/worker.ts` (processus autonome, sans HTTP). Séparer = `GENERATION_WORKER=false` côté API + `drama-worker.service` (modèle fourni, non installé). Testé : API seule ne traite rien ; worker tué net puis relancé → 1 exécution ; arrêt propre code 0.
+
+### Coûts réels / simulés et devises
+La base impose que la nature d'un coût soit celle de sa demande (clé étrangère). Budgets et résumés sont séparés par nature **et par devise** : aucune conversion n'est inventée ; une demande dans une autre devise que le budget exige une confirmation. Montants stockés avec 10 décimales (tarifs publiés au millième de cent).
+
+### Garde réseau des tests
+`test/network-guard.mjs` verrouille, au niveau des sockets, toute sortie hors boucle locale : `net.Socket#connect`, `dns.*`, `dgram`, et le proxy local de l'environnement (variables `*_PROXY` effacées, ports bloqués). Chargée par vitest et par chaque processus lancé par les tests ou la pile navigateur. Un test vérifie qu'un vrai adaptateur sans faux serveur est bloqué sur place, et qu'aucune autre tentative de sortie n'a eu lieu.

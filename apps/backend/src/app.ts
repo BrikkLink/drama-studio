@@ -8,7 +8,8 @@ import { sql, type Database } from "@drama/database";
 import type { AppConfig } from "./config.js";
 import { SESSION_COOKIE, resolveSession, setSessionCookie } from "./lib/auth.js";
 import { HttpError, loggableError } from "./lib/errors.js";
-import { LocalStorage } from "./lib/storage.js";
+import type { LocalStorage } from "./lib/storage.js";
+import type { AssetImporter } from "./lib/asset-import.js";
 import { assetRoutes } from "./routes/assets.js";
 import { characterRoutes } from "./routes/characters.js";
 import { environmentRoutes } from "./routes/environments.js";
@@ -21,12 +22,11 @@ import { projectRoutes } from "./routes/projects.js";
 import { providerRoutes } from "./routes/providers.js";
 import { promptRoutes } from "./routes/prompts.js";
 import { generationRoutes } from "./routes/generations.js";
-import { GenerationEngine } from "./lib/engine.js";
-import { createRegistry } from "@drama/providers";
-import { loadKeyring } from "./lib/crypto.js";
+import type { GenerationEngine } from "./lib/engine.js";
+import { createEngine, createRuntime } from "./lib/runtime.js";
 import { syncCatalog, type ProvidersContext } from "./lib/providers.js";
 
-export interface AppContext { db: Database; storage: LocalStorage; config: AppConfig; providers: ProvidersContext }
+export interface AppContext { db: Database; storage: LocalStorage; importer: AssetImporter; config: AppConfig; providers: ProvidersContext }
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -71,13 +71,10 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
     bodyLimit: 1024 * 1024,
   });
 
-  const storage = new LocalStorage(config.STORAGE_DIR);
-  await storage.init();
-  // Trousseau des clés maîtresses : lu hors base. Un trousseau configuré mais invalide empêche le démarrage.
-  const keyring = loadKeyring({ file: config.CREDENTIALS_KEYRING_FILE, inline: config.CREDENTIALS_KEYRING, active: config.CREDENTIALS_ACTIVE_KEY });
-  const registry = createRegistry({ simulated: config.simulatedProviders, simulatedStateDir: config.SIMULATED_PROVIDER_STATE_DIR });
-  await syncCatalog(db, registry);
-  const ctx: AppContext = { db, storage, config, providers: { registry, keyring } };
+  const rt = await createRuntime(config);
+  const { storage, importer, providers } = rt;
+  await syncCatalog(db, providers.registry);
+  const ctx: AppContext = { db, storage, importer, config, providers };
 
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cookie);
@@ -150,11 +147,7 @@ export async function buildApp(config: AppConfig, db: Database, opts: { logger?:
   app.decorate("dramaContext", ctx);
   let engine: GenerationEngine | null = null;
   if (config.GENERATION_WORKER) {
-    engine = new GenerationEngine({
-      db, providers: ctx.providers, storage, leaseMs: config.GENERATION_LEASE_MS, pollMs: config.GENERATION_POLL_MS,
-      backoffMs: config.GENERATION_BACKOFF_MS, submitTimeoutMs: config.GENERATION_SUBMIT_TIMEOUT_MS,
-      attemptTimeoutMs: config.GENERATION_ATTEMPT_TIMEOUT_MS, tickMs: config.GENERATION_TICK_MS, log: app.log,
-    });
+    engine = createEngine(config, db, rt, { log: app.log });
     app.addHook("onReady", async () => { engine!.start(); app.log.info({ worker: engine!.workerId }, "Moteur de génération démarré"); });
     app.addHook("onClose", async () => { await engine!.stop(); });
   }

@@ -115,3 +115,57 @@ describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
     await p.end();
   });
 });
+
+describe("migration 0007 sur une base en 0006 REMPLIE de générations et de coûts", () => {
+  it("données de génération et coûts existants intacts ; montants conservés à l'identique ; nouvelles règles actives", async () => {
+    await pool.query("drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;");
+    const dir = await mkdtemp(path.join(tmpdir(), "drama-mig7-"));
+    tmpDirs.push(dir);
+    await cp(MIGRATIONS, dir, { recursive: true });
+    const journal = JSON.parse(await readFile(path.join(dir, "meta/_journal.json"), "utf8"));
+    journal.entries = journal.entries.filter((e: { idx: number }) => e.idx <= 6);
+    await writeFile(path.join(dir, "meta/_journal.json"), JSON.stringify(journal));
+    await runMigrations(DB_URL, dir);
+    expect((await pool.query("select count(*)::int as n from information_schema.columns where table_name = 'generation_requests' and column_name = 'outcome_unknown'")).rows[0].n).toBe(0);
+
+    // Données 4.3 réalistes : demande réussie (simulée) avec coût estimé + réel, demande échouée, budget.
+    const u = (await pool.query("insert into users (email, display_name, password_hash) values ('g@example.com', 'G', 'x') returning id")).rows[0].id;
+    const t = (await pool.query("insert into prompt_templates (owner_id, name, category, output_kind) values ($1, 'P', 'portrait', 'image') returning id", [u])).rows[0].id;
+    const v = (await pool.query(`insert into prompt_template_versions (template_id, version, body, compatible_models)
+      values ($1, 1, 'x', '["simulated-image/image-free"]') returning id`, [t])).rows[0].id;
+    const mk = async (key: string, status: string, code: string | null) => (await pool.query(`insert into generation_requests
+      (owner_id, template_id, template_version_id, adapter_id, model_id, kind, rendered_prompt, cost_nature, idempotency_key, request_hash, status,
+       deadline_at, finished_at, last_error_code) values ($1, $2, $3, 'simulated-image', 'image-free', 'image', 'Image', 'simulated', $4, repeat('b', 64),
+       'queued', now() + interval '1 hour', null, null) returning id`, [u, t, v, key])).rows[0].id;
+    const ok = await mk("cle-migration-1", "succeeded", null);
+    const att = (await pool.query("insert into generation_attempts (request_id, attempt_no, submit_key, worker_id, status) values ($1, 1, $2, 'w', 'submitting') returning id", [ok, `${ok}:1`])).rows[0].id;
+    await pool.query("select set_config('drama.actor', 'test', false)");
+    await pool.query("update generation_requests set status = 'preparing' where id = $1", [ok]);
+    await pool.query("update generation_requests set status = 'running' where id = $1", [ok]);
+    await pool.query("update generation_requests set status = 'succeeded', finished_at = now() where id = $1", [ok]);
+    await pool.query(`insert into cost_records (owner_id, request_id, adapter_id, model_id, type, nature, amount, source) values ($1, $2, 'simulated-image', 'image-free', 'estimated', 'simulated', 0.040000, 'published')`, [u, ok]);
+    await pool.query(`insert into cost_records (owner_id, request_id, attempt_id, adapter_id, model_id, type, nature, amount, source) values ($1, $2, $3, 'simulated-image', 'image-free', 'actual', 'simulated', 0.123456, 'reported')`, [u, ok, att]);
+    await pool.query("insert into budgets (owner_id, scope, period, nature, limit_amount) values ($1, 'user', 'month', 'simulated', 5)", [u]);
+    const names = ["generation_requests", "generation_attempts", "generation_events", "cost_records", "budgets"];
+    const before = await fingerprints(names);
+    const amounts = (await pool.query("select amount::float as a from cost_records order by type")).rows;
+
+    await runMigrations(DB_URL); // → dernière (0007)
+    const after = await fingerprints(names);
+    // Tables sans nouvelles colonnes : identiques octet pour octet.
+    for (const n of ["generation_attempts", "generation_events", "budgets"]) expect(after[n], n).toEqual(before[n]);
+    // cost_records : mêmes lignes, mêmes montants (seule la précision du type s'élargit).
+    expect(after.cost_records!.rows).toBe(before.cost_records!.rows);
+    expect((await pool.query("select amount::float as a from cost_records order by type")).rows).toEqual(amounts);
+    // generation_requests : mêmes lignes, nouvelles colonnes à leurs valeurs sûres.
+    expect((await pool.query("select status, outcome_unknown, unknown_resolution from generation_requests")).rows)
+      .toEqual([{ status: "succeeded", outcome_unknown: false, unknown_resolution: null }]);
+    // Nouvelles règles : un coût de nature différente de sa demande est refusé ; un montant à 7 décimales est conservé.
+    await expect(pool.query(`insert into cost_records (owner_id, request_id, adapter_id, model_id, type, nature, amount, source) values ($1, $2, 'x', 'y', 'estimated', 'real', 1, 'published')`, [u, ok]))
+      .rejects.toMatchObject({ code: expect.stringMatching(/23505|23503/) });
+    const r2 = await mk("cle-migration-2", "queued", null);
+    await pool.query(`insert into cost_records (owner_id, request_id, adapter_id, model_id, type, nature, amount, currency, source) values ($1, $2, 'c', 'm', 'estimated', 'simulated', 0.0006336, 'USD', 'published')`, [u, r2]);
+    expect((await pool.query("select amount::text from cost_records where request_id = $1", [r2])).rows[0].amount).toBe("0.0006336000");
+    await expect(pool.query("update generation_requests set unknown_resolution = 'executed' where id = $1", [r2])).rejects.toMatchObject({ code: "23514" });
+  });
+});

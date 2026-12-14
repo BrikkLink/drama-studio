@@ -1,0 +1,37 @@
+# MODÈLE — non installé par install.sh (phase 4.4). Pour séparer le travailleur de l'API :
+#   1. ajouter GENERATION_WORKER=false dans /etc/drama-studio/api.env (l'API ne traite plus la file) ;
+#   2. copier ce fichier en /etc/systemd/system/drama-worker.service, puis systemctl enable --now drama-worker ;
+#   3. (facultatif) plusieurs exemplaires : les baux PostgreSQL empêchent tout double traitement.
+# SIGTERM : l'étape en cours se termine et les baux sont libérés (arrêt propre testé, code 0).
+[Unit]
+Description=DRAMA STUDIO AI — travailleur de génération
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=drama
+Group=drama
+EnvironmentFile=/etc/drama-studio/api.env
+Environment=GENERATION_WORKER=true
+WorkingDirectory=/opt/drama-studio/current/apps/backend
+ExecStart=/usr/local/bin/node dist/worker.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=150
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/drama-studio
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+MemoryMax=3G
+
+[Install]
+WantedBy=multi-user.target

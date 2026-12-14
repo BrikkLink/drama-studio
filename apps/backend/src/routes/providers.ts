@@ -12,6 +12,7 @@ import { currentUser, requireUser } from "../lib/auth.js";
 import { logActivity } from "../lib/activity.js";
 import { HttpError } from "../lib/errors.js";
 import {
+  credentialFromInput,
   accountInfo, activeCredentialRow, checkAccount, credentialHistory, credentialInfo, ownedAccount, requireAdapter,
   requireKeyring, revokeActive, storeCredential,
 } from "../lib/providers.js";
@@ -35,7 +36,9 @@ export async function providerRoutes(app: FastifyInstance, { db, providers }: Ap
       const acc = accounts.find((a) => a.adapterId === m.id) ?? null;
       return {
         id: m.id, label: m.label, kinds: m.kinds, simulated: m.simulated, docsUrl: m.docsUrl, verifiedAt: m.verifiedAt,
-        models: m.models.length,
+        models: m.models.length, credentialFields: m.credentialFields.map((f) => ({ ...f })),
+        supportsIdempotency: m.supportsIdempotency, supportsCancel: m.supportsCancel, capabilities: { ...m.capabilities }, limits: { ...m.limits },
+        usageTerms: m.usageTerms, notes: [...m.notes],
         account: acc ? accountInfo(acc, actives.find((c) => c.accountId === acc.id) ?? null) : null,
       };
     });
@@ -59,13 +62,13 @@ export async function providerRoutes(app: FastifyInstance, { db, providers }: Ap
     const user = currentUser(req);
     const keyring = requireKeyring(providers);
     const body = providerAccountCreateSchema.parse(req.body);
-    requireAdapter(providers, body.adapterId);
+    const cred = credentialFromInput(requireAdapter(providers, body.adapterId), body);
     const result = await db.transaction(async (tx) => {
       const [created] = await tx.insert(providerAccounts).values({ userId: user.id, adapterId: body.adapterId })
         .onConflictDoNothing({ target: [providerAccounts.userId, providerAccounts.adapterId] }).returning();
       if (!created) throw new HttpError(409, "account_exists", "Ce fournisseur est déjà configuré : remplace sa clé");
-      const cred = await storeCredential(tx, keyring, created, body.apiKey);
-      return { account: created, cred };
+      const stored = await storeCredential(tx, keyring, created, cred);
+      return { account: created, cred: stored };
     });
     await log(req, "credential.saved", result.account.id, { adapterId: body.adapterId, keyVersion: result.cred.keyVersion });
     const account = await ownedAccount(db, user.id, result.account.id);
@@ -91,11 +94,10 @@ export async function providerRoutes(app: FastifyInstance, { db, providers }: Ap
     const user = currentUser(req);
     const keyring = requireKeyring(providers);
     const { id } = idParam.parse(req.params);
-    const { apiKey } = providerCredentialSchema.parse(req.body);
+    const body = providerCredentialSchema.parse(req.body);
     const cred = await db.transaction(async (tx) => {
       const account = await ownedAccount(tx, user.id, id, true);
-      requireAdapter(providers, account.adapterId);
-      return storeCredential(tx, keyring, account, apiKey);
+      return storeCredential(tx, keyring, account, credentialFromInput(requireAdapter(providers, account.adapterId), body));
     });
     const account = await ownedAccount(db, user.id, id);
     await log(req, "credential.replaced", id, { adapterId: account.adapterId, keyVersion: cred.keyVersion });

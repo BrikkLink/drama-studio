@@ -22,14 +22,14 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import {
-  and, assetVersions, assets, costRecords, eq, generationAttempts, generationRequests, generationResults, isNull, sql,
+  and, costRecords, eq, generationAttempts, generationRequests, generationResults, isNull, sql,
   type Database,
 } from "@drama/database";
-import { providerError, redactSecret, type GenerationProvider, type ProviderError, type ResultFile } from "@drama/providers";
+import { providerError, redactSecret, type Credential, type GenerationProvider, type ProviderError, type ResultFile } from "@drama/providers";
 import { CredentialDecryptError } from "./crypto.js";
 import { evaluateBudgets, budgetMessage } from "./budgets.js";
 import { HttpError } from "./errors.js";
-import { detectMedia, probeMedia } from "./media.js";
+import { ImportRejected, type AssetImporter, type StagedFile } from "./asset-import.js";
 import { resolveUsableCredential, type ProvidersContext } from "./providers.js";
 import type { LocalStorage } from "./storage.js";
 
@@ -47,6 +47,8 @@ export interface EngineOptions {
   db: Database;
   providers: ProvidersContext;
   storage: LocalStorage;
+  /** Circuit unique d'entrée dans l'Asset Vault (partagé avec l'import manuel). */
+  importer: AssetImporter;
   workerId?: string;
   leaseMs: number;
   pollMs: number;
@@ -142,8 +144,8 @@ export class GenerationEngine {
     if (!adapter) return this.failDefinitive(req, null, "adapter_unavailable", "Ce fournisseur n'est plus disponible sur ce serveur");
 
     // Autorisations et budget revérifiés AVANT toute dépense.
-    let apiKey: string;
-    try { apiKey = (await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId)).apiKey; } catch (e) {
+    let cred: Credential;
+    try { cred = (await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId)).credential; } catch (e) {
       if (e instanceof HttpError || e instanceof CredentialDecryptError) {
         return this.failDefinitive(req, null, "provider_blocked", "Fournisseur bloqué ou non configuré pour ce compte (clé absente, refusée ou illisible)");
       }
@@ -156,9 +158,9 @@ export class GenerationEngine {
       const r = await this.lockOwned(tx, req.id);
       if (!r || r.status !== "queued") return null;
       if (!r.budgetOverride) {
-        const est = await tx.execute<{ amount: string | null }>(sql`select amount from cost_records where request_id = ${r.id} and type = 'estimated'`);
+        const est = await tx.execute<{ amount: string | null; currency: string }>(sql`select amount, currency from cost_records where request_id = ${r.id} and type = 'estimated'`);
         const amount = est.rows[0]?.amount === null || est.rows[0]?.amount === undefined ? null : Number(est.rows[0].amount);
-        const checks = await evaluateBudgets(tx, r.ownerId, { projectId: r.projectId, episodeId: r.episodeId }, r.costNature, amount, { lock: true, excludeRequestId: r.id });
+        const checks = await evaluateBudgets(tx, r.ownerId, { projectId: r.projectId, episodeId: r.episodeId }, r.costNature, amount, { lock: true, excludeRequestId: r.id, currency: est.rows[0]?.currency });
         if (checks.some((c) => c.exceeded)) {
           await this.actor(tx, "worker", "budget dépassé au moment de lancer");
           await tx.update(generationRequests).set({
@@ -178,7 +180,7 @@ export class GenerationEngine {
     });
     if (!attempt) return;
     await this.o.fault?.("after_attempt_created", req);
-    await this.submit(req, attempt, adapter, apiKey, refs);
+    await this.submit(req, attempt, adapter, cred, refs);
   }
 
   /** Demande trouvée en « préparation » : la tentative a été enregistrée mais sa réponse n'a jamais été notée. */
@@ -186,42 +188,46 @@ export class GenerationEngine {
     const adapter = this.o.providers.registry.get(req.adapterId);
     const attempt = await this.openAttempt(req.id);
     if (!adapter || !attempt) return this.failDefinitive(req, attempt, "adapter_unavailable", "Ce fournisseur n'est plus disponible sur ce serveur");
-    if (!adapter.manifest.supportsIdempotency) {
-      // Renvoyer pourrait lancer (et facturer) une seconde exécution : on s'arrête et on le dit.
-      return this.failDefinitive(req, attempt, "unknown_outcome",
-        "Issue de l'envoi inconnue et ce fournisseur ne protège pas contre les doublons : relance manuelle à décider");
+    if (!adapter.manifest.supportsIdempotency && attempt.submitTries > 0) {
+      // L'envoi a peut-être été reçu : renvoyer pourrait lancer (et facturer) une seconde exécution.
+      // On ne prétend pas savoir : « résultat inconnu », résolution explicite par l'utilisateur.
+      return this.failUnknown(req, attempt, "réponse jamais reçue (arrêt ou délai pendant l'envoi)");
     }
+    // submitTries = 0 : le compteur est noté AVANT tout appel, donc rien n'a été envoyé → envoi sans risque.
     if (attempt.submitTries >= (this.o.maxSubmitTries ?? 3)) {
       return this.handleFailure(req, attempt, providerError("timeout"));
     }
-    let apiKey: string;
-    try { apiKey = (await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId)).apiKey; } catch {
+    let cred: Credential;
+    try { cred = (await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId)).credential; } catch {
       return this.failDefinitive(req, attempt, "provider_blocked", "Fournisseur bloqué ou non configuré pour ce compte");
     }
     const refs = await this.loadReferences(req);
     if (refs === null) return this.failDefinitive(req, attempt, "reference_unavailable", "Une image de référence n'est plus disponible");
     if (reason) this.o.log?.info({ request: req.id }, "Moteur : nouvel envoi avec la même clé (aucune nouvelle exécution)");
-    await this.submit(req, attempt, adapter, apiKey, refs);
+    await this.submit(req, attempt, adapter, cred, refs);
   }
 
-  private async submit(req: RequestRow, attempt: AttemptRow, adapter: GenerationProvider, apiKey: string, refs: Array<{ mime: string; bytes: Uint8Array }>) {
+  private async submit(req: RequestRow, attempt: AttemptRow, adapter: GenerationProvider, cred: Credential, refs: Array<{ mime: string; bytes: Uint8Array }>) {
     // Le compteur d'envois est noté AVANT l'appel (borne les renvois même en cas de plantages répétés).
     await this.o.db.update(generationAttempts).set({ submitTries: sql`${generationAttempts.submitTries} + 1` }).where(eq(generationAttempts.id, attempt.id));
     let result;
     try {
-      result = await withTimeout(adapter.submit({ apiKey }, {
+      result = await withTimeout(adapter.submit(cred, {
         modelId: req.modelId, prompt: req.renderedPrompt, params: req.params as Record<string, unknown>, referenceImages: refs,
       }, attempt.submitKey), this.o.submitTimeoutMs);
     } catch (e) {
+      if ((e as { engineTimeout?: boolean }).engineTimeout && !adapter.manifest.supportsIdempotency) {
+        return this.failUnknown(req, attempt, "pas de réponse du fournisseur dans le délai");
+      }
       if ((e as { engineTimeout?: boolean }).engineTimeout) {
         // Réponse inconnue : on garde la tentative ouverte et on redemandera avec la même clé.
         return this.reschedule(req, this.o.backoffMs[0] ?? 1000, "timeout", "Pas de réponse du fournisseur à temps : nouvel envoi avec la même clé prévu");
       }
-      return this.handleFailure(req, attempt, this.safeClassify(adapter, e, apiKey));
+      return this.handleFailure(req, attempt, this.safeClassify(adapter, e, cred), { submittedTo: adapter });
     }
     await this.o.fault?.("after_submit", req);
-    if (result.state === "failed") return this.handleFailure(req, attempt, result.error);
-    if (result.state === "done") return this.finalize(req, attempt, result.files, result.cost?.amount ?? null);
+    if (result.state === "failed") return this.handleFailure(req, attempt, result.error, { submittedTo: adapter });
+    if (result.state === "done") return this.finalize(req, attempt, result.files, result.cost ?? null);
     await this.o.db.transaction(async (tx) => {
       const r = await this.lockOwned(tx, req.id);
       if (!r || r.status !== "preparing") return;
@@ -240,73 +246,58 @@ export class GenerationEngine {
     const adapter = this.o.providers.registry.get(req.adapterId);
     const attempt = await this.openAttempt(req.id);
     if (!adapter || !attempt?.remoteJobId) return this.failDefinitive(req, attempt, "adapter_unavailable", "Ce fournisseur n'est plus disponible sur ce serveur");
-    let apiKey: string;
-    try { apiKey = (await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId)).apiKey; } catch {
+    let cred: Credential;
+    try { cred = (await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId)).credential; } catch {
       return this.failDefinitive(req, attempt, "provider_blocked", "Fournisseur bloqué ou non configuré pour ce compte");
     }
     // Tâche bloquée chez le fournisseur : au-delà du délai, on l'annule (si possible) et on la considère perdue.
     if (attempt.submittedAt && Date.now() - attempt.submittedAt.getTime() > this.o.attemptTimeoutMs) {
-      if (adapter.manifest.supportsCancel && adapter.cancel) await adapter.cancel({ apiKey }, attempt.remoteJobId).catch(() => undefined);
+      if (adapter.manifest.supportsCancel && adapter.cancel) await adapter.cancel(cred, attempt.remoteJobId).catch(() => undefined);
       return this.handleFailure(req, attempt, providerError("timeout"), { abandon: true });
     }
     let r;
-    try { r = await withTimeout(adapter.poll({ apiKey }, attempt.remoteJobId), this.o.submitTimeoutMs); } catch (e) {
+    try { r = await withTimeout(adapter.poll(cred, attempt.remoteJobId), this.o.submitTimeoutMs); } catch (e) {
       if ((e as { engineTimeout?: boolean }).engineTimeout) return this.reschedule(req, this.o.pollMs, null, null);
-      return this.handleFailure(req, attempt, this.safeClassify(adapter, e, apiKey));
+      return this.handleFailure(req, attempt, this.safeClassify(adapter, e, cred));
     }
     if (r.state === "running") return this.reschedule(req, this.o.pollMs, null, null);
     await this.o.fault?.("after_poll_done", req);
     if (r.state === "failed") return this.handleFailure(req, attempt, r.error);
-    return this.finalize(req, attempt, r.files, r.cost?.amount ?? null);
+    return this.finalize(req, attempt, r.files, r.cost ?? null);
   }
 
   // ------------------------------------------------------------ fin réussie
 
-  private async finalize(req: RequestRow, attempt: AttemptRow, files: ResultFile[], reportedCost: number | null) {
-    if (files.length === 0) return this.handleFailure(req, attempt, providerError("incomplete_result"));
-    // 1) Fichiers vérifiés (vrai format, bon type) et rangés dans le stockage adressé par contenu (idempotent).
-    const stored: Array<{ sha256: string; storageKey: string; size: number; mime: string; format: string; kind: string; probe: Awaited<ReturnType<typeof probeMedia>> }> = [];
+  private async finalize(req: RequestRow, attempt: AttemptRow, files: ResultFile[], reportedCost: { amount: number; currency: string } | null) {
+    // Le fournisseur a répondu « terminé » : la génération a eu lieu (et a pu être facturée) même si le fichier est inutilisable.
+    if (files.length === 0) return this.handleFailure(req, attempt, providerError("incomplete_result", undefined, "executed"));
+    // 1) Circuit UNIQUE de l'Asset Vault (le même que l'import manuel) : format réel, type attendu, tailles maximales,
+    //    lecture technique, stockage adressé par contenu (idempotent). Un fichier refusé = résultat invalide.
+    const expected = req.kind === "voice" ? "audio" : req.kind;
+    const staged: StagedFile[] = [];
     for (const f of files) {
-      const temp = await this.o.storage.writeTemp(Readable.from(Buffer.from(f.bytes)));
       try {
-        const media = await detectMedia(temp.tempPath);
-        const expected = req.kind === "voice" ? "audio" : req.kind;
-        if (!media || media.kind !== expected || temp.size === 0) {
-          await this.o.storage.discard(temp.tempPath);
-          return this.handleFailure(req, attempt, providerError("invalid_result"));
-        }
-        const probe = await probeMedia(temp.tempPath);
-        const storageKey = await this.o.storage.commit(temp.tempPath, temp.sha256);
-        stored.push({ sha256: temp.sha256, storageKey, size: temp.size, mime: media.mime, format: media.format, kind: media.kind, probe });
-      } catch (e) { await this.o.storage.discard(temp.tempPath); throw e; }
+        staged.push(await this.o.importer.stage(Readable.from(Buffer.from(f.bytes)), { expectedKind: expected, origin: `generation:${req.adapterId}` }));
+      } catch (e) {
+        if (e instanceof ImportRejected) return this.handleFailure(req, attempt, providerError("invalid_result", undefined, "executed"));
+        throw e;
+      }
     }
 
-    // 2) Une seule transaction : assets, résultats, coût réel, tentative et demande terminées.
+    // 2) Une seule transaction : assets (via le même circuit), résultats, coût réel, tentative et demande terminées.
+    //    Une génération ne crée QUE de nouveaux assets en brouillon : elle ne touche jamais aux personnages, décors,
+    //    références ni à leurs versions validées (aucun accès à ces tables ici).
     await this.o.db.transaction(async (tx) => {
       const r = await this.lockOwned(tx, req.id);
       if (!r || !["preparing", "running"].includes(r.status)) return;
       const tpl = (await tx.execute<{ name: string }>(sql`select name from prompt_templates where id = ${r.templateId}`)).rows[0]?.name ?? "Génération";
-      for (const [position, s] of stored.entries()) {
-        // Même contenu déjà dans l'Asset Vault de CE compte → on le réutilise (aucune copie).
-        const existing = await tx.select({ assetId: assetVersions.assetId, id: assetVersions.id }).from(assetVersions)
-          .innerJoin(assets, eq(assets.id, assetVersions.assetId))
-          .where(and(eq(assetVersions.sha256, s.sha256), eq(assets.ownerId, r.ownerId), isNull(assets.archivedAt))).limit(1);
-        let assetId: string; let versionId: string;
-        if (existing[0]) { assetId = existing[0].assetId; versionId = existing[0].id; } else {
-          const [a] = await tx.insert(assets).values({
-            ownerId: r.ownerId, projectId: r.projectId, name: `${tpl} — ${new Date().toISOString().slice(0, 16).replace("T", " ")}`.slice(0, 200),
-            kind: s.kind as "image" | "video" | "audio", sourceProvider: `${r.adapterId}/${r.modelId}`,
-            generationParams: { generationId: r.id, attemptNo: attempt.attemptNo, templateVersionId: r.templateVersionId, simulated: r.costNature === "simulated" },
-            validationStatus: "draft",
-          }).returning();
-          const [v] = await tx.insert(assetVersions).values({
-            assetId: a!.id, version: 1, sha256: s.sha256, storageKey: s.storageKey, originalName: `generation-${r.id.slice(0, 8)}-${position}.${s.format}`,
-            mimeType: s.mime, format: s.format as never, sizeBytes: s.size, width: s.probe.width, height: s.probe.height, durationMs: s.probe.durationMs,
-            metadata: s.probe.raw ? { probe: s.probe.raw } : {},
-          }).returning();
-          assetId = a!.id; versionId = v!.id;
-        }
-        await tx.insert(generationResults).values({ requestId: r.id, attemptId: attempt.id, position, assetId, assetVersionId: versionId })
+      for (const [position, f] of staged.entries()) {
+        const rec = await this.o.importer.record(tx, r.ownerId, f, {
+          name: `${tpl} — ${new Date().toISOString().slice(0, 16).replace("T", " ")}`, projectId: r.projectId,
+          originalName: `generation-${r.id.slice(0, 8)}-${position}.${f.media.format}`, sourceProvider: `${r.adapterId}/${r.modelId}`,
+          generationParams: { generationId: r.id, attemptNo: attempt.attemptNo, templateVersionId: r.templateVersionId, simulated: r.costNature === "simulated" },
+        });
+        await tx.insert(generationResults).values({ requestId: r.id, attemptId: attempt.id, position, assetId: rec.assetId, assetVersionId: rec.versionId })
           .onConflictDoNothing();
       }
       await this.recordActualCost(tx, r, attempt, reportedCost);
@@ -323,24 +314,33 @@ export class GenerationEngine {
   }
 
   /** Coût réel d'une tentative : celui rapporté par le fournisseur, sinon le prix publié × quantité, sinon inconnu. Jamais deux fois. */
-  private async recordActualCost(tx: Tx, r: RequestRow, attempt: AttemptRow, reported: number | null) {
-    const est = (await tx.execute<{ amount: string | null; unit: string | null; quantity: string | null; source: string }>(sql`
-      select amount, unit, quantity, source from cost_records where request_id = ${r.id} and type = 'estimated'`)).rows[0];
-    const amount = reported !== null ? reported : est?.amount !== null && est?.amount !== undefined ? Number(est.amount) : null;
-    const source = reported !== null ? "reported" : amount !== null ? "published" : "unknown";
+  async recordActualCost(tx: Tx, r: RequestRow, attempt: { id: string }, reported: { amount: number; currency: string } | null, forced?: "presumed" | "confirmed") {
+    const est = (await tx.execute<{ amount: string | null; unit: string | null; quantity: string | null; source: string; currency: string }>(sql`
+      select amount, unit, quantity, source, currency from cost_records where request_id = ${r.id} and type = 'estimated'`)).rows[0];
+    const amount = reported !== null ? reported.amount : est?.amount !== null && est?.amount !== undefined ? Number(est.amount) : null;
+    // Devise : celle annoncée par le fournisseur, sinon celle de l'estimation. Jamais de conversion.
+    const currency = reported?.currency ?? est?.currency ?? "EUR";
+    const source = forced ?? (reported !== null ? "reported" : amount !== null ? "published" : "unknown");
     await tx.insert(costRecords).values({
       ownerId: r.ownerId, requestId: r.id, attemptId: attempt.id, projectId: r.projectId, episodeId: r.episodeId,
       adapterId: r.adapterId, modelId: r.modelId, type: "actual", nature: r.costNature,
-      amount: amount === null ? null : String(amount), unit: est?.unit ?? null, quantity: est?.quantity ?? null, source,
+      amount: amount === null ? null : String(amount), currency, unit: est?.unit ?? null, quantity: est?.quantity ?? null, source,
     }).onConflictDoNothing();
   }
 
   // ------------------------------------------------------------ échecs, reprises, annulations
 
-  private async handleFailure(req: RequestRow, attempt: AttemptRow | null, err: ProviderError, opts: { abandon?: boolean } = {}) {
+  private async handleFailure(req: RequestRow, attempt: AttemptRow | null, err: ProviderError, opts: { abandon?: boolean; submittedTo?: GenerationProvider } = {}) {
+    // Erreur à l'ENVOI chez un fournisseur sans idempotence : seul un « non exécuté » certain autorise un nouvel essai
+    // automatique ; « exécuté » est un échec connu (nouvel essai = nouvelle exécution assumée) ; sinon issue inconnue.
+    if (opts.submittedTo && !opts.submittedTo.manifest.supportsIdempotency && attempt && err.outcome !== "not_executed" && err.outcome !== "executed") {
+      return this.failUnknown(req, attempt, `erreur ambiguë du fournisseur (${err.code})`);
+    }
     await this.o.db.transaction(async (tx) => {
       const r = await this.lockOwned(tx, req.id);
       if (!r || !["preparing", "running"].includes(r.status)) return;
+      // Traitée par le fournisseur mais inutilisable : elle a pu être facturée → coût PRÉSUMÉ de cette tentative.
+      if (err.outcome === "executed" && attempt) await this.recordActualCost(tx, r, attempt, null, "presumed");
       if (attempt) {
         await tx.update(generationAttempts).set({
           status: opts.abandon ? "abandoned" : "failed", finishedAt: new Date(), errorCode: err.code, errorMessage: err.message, retryable: err.retryable,
@@ -359,6 +359,26 @@ export class GenerationEngine {
           status: "failed", finishedAt: new Date(), lastErrorCode: err.code, lastErrorMessage: err.message, leaseOwner: null, leaseExpiresAt: null,
         }).where(eq(generationRequests.id, r.id));
       }
+    });
+  }
+
+  /**
+   * « Résultat inconnu » : l'envoi a peut-être été exécuté (et facturé) chez un fournisseur sans idempotence.
+   * Aucun renvoi automatique, aucune garantie prétendue. La demande reste « échouée » avec ce statut jusqu'à une
+   * résolution explicite (POST /api/generations/:id/resolve-unknown) ; son coût estimé reste engagé dans les budgets.
+   */
+  private async failUnknown(req: RequestRow, attempt: AttemptRow, why: string) {
+    const message = `Résultat inconnu : ${why}. Ce fournisseur ne protège pas contre les doublons, rien n'est relancé automatiquement. Vérifie chez le fournisseur, puis indique si la génération a eu lieu.`;
+    await this.o.db.transaction(async (tx) => {
+      const r = await this.lockOwned(tx, req.id);
+      if (!r || !["queued", "preparing", "running"].includes(r.status)) return;
+      await tx.update(generationAttempts).set({ status: "abandoned", finishedAt: new Date(), errorCode: "unknown_outcome", errorMessage: message, retryable: false })
+        .where(and(eq(generationAttempts.id, attempt.id), sql`${generationAttempts.finishedAt} is null`));
+      await this.actor(tx, "worker", `résultat inconnu (${why})`);
+      await tx.update(generationRequests).set({
+        status: "failed", finishedAt: new Date(), lastErrorCode: "unknown_outcome", lastErrorMessage: message,
+        outcomeUnknown: true, unknownResolution: null, unknownResolvedAt: null, leaseOwner: null, leaseExpiresAt: null,
+      }).where(eq(generationRequests.id, r.id));
     });
   }
 
@@ -399,8 +419,8 @@ export class GenerationEngine {
     const attempt = await this.openAttempt(req.id);
     if (!adapter?.cancel || !adapter.manifest.supportsCancel || !attempt?.remoteJobId) return;
     try {
-      const { apiKey } = await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId);
-      await adapter.cancel({ apiKey }, attempt.remoteJobId);
+      const { credential } = await resolveUsableCredential(this.o.db, this.o.providers, req.ownerId, req.adapterId);
+      await adapter.cancel(credential, attempt.remoteJobId);
     } catch { /* annulation au mieux */ }
   }
 
@@ -455,10 +475,10 @@ export class GenerationEngine {
     return out;
   }
 
-  private safeClassify(adapter: GenerationProvider, err: unknown, apiKey: string): ProviderError {
+  private safeClassify(adapter: GenerationProvider, err: unknown, cred: Credential): ProviderError {
     let e: ProviderError;
     try { e = adapter.classifyError(err); } catch { e = providerError("unknown"); }
-    return { ...e, message: redactSecret(e.message, apiKey) };
+    return { ...e, message: redactSecret(e.message, cred.apiKey, cred.accountId) };
   }
 
   private async actor(tx: Tx, actor: string, reason: string) {

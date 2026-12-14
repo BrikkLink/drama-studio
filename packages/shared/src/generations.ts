@@ -32,6 +32,19 @@ export const generationCreateSchema = promptContextSchema.extend({
 export const generationEstimateSchema = generationCreateSchema.omit({ idempotencyKey: true, confirmBudgetOverride: true });
 export const generationRetrySchema = z.object({ confirmBudgetOverride: z.boolean().optional() });
 
+export type UnknownResolution = "not_executed" | "executed" | "resubmitted";
+/**
+ * Résolution contrôlée d'un « résultat inconnu » (phase 4.4) :
+ *  - not_executed : l'utilisateur a vérifié chez le fournisseur que rien n'a tourné → aucun coût ;
+ *  - executed     : ça a tourné mais le résultat est perdu → coût confirmé ;
+ *  - resubmit     : relancer malgré le risque de doublon → exige acknowledgeDuplicateRisk, coût présumé compté.
+ */
+export const unknownResolveSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("not_executed") }),
+  z.object({ decision: z.literal("executed") }),
+  z.object({ decision: z.literal("resubmit"), acknowledgeDuplicateRisk: z.literal(true), confirmBudgetOverride: z.boolean().optional() }),
+]);
+
 const money = z.union([z.number(), z.string().regex(/^\d{1,8}(\.\d{1,6})?$/)]).transform(Number)
   .refine((n) => Number.isFinite(n) && n > 0 && n < 1e8, "Montant invalide");
 export const budgetCreateSchema = z.object({
@@ -40,6 +53,8 @@ export const budgetCreateSchema = z.object({
   episodeId: z.string().uuid().optional(),
   period: z.enum(["month", "total"]),
   nature: z.enum(["real", "simulated"]).default("real"),
+  /** Devise du plafond : seuls les coûts de cette devise sont comptés (aucune conversion). */
+  currency: z.enum(["EUR", "USD"]).default("EUR"),
   limitAmount: money,
 }).refine((b) => (b.scope === "user" ? !b.projectId && !b.episodeId : b.scope === "project" ? b.projectId && !b.episodeId : b.episodeId && !b.projectId),
   "Cible incohérente avec la portée du budget");
@@ -48,10 +63,12 @@ export const budgetUpdateSchema = z.object({ limitAmount: money });
 export interface BudgetCheck {
   budgetId: string; scope: BudgetScope; period: BudgetPeriod; nature: CostNature; targetName: string | null;
   limit: number; spent: number; committed: number; requested: number | null; projected: number | null; exceeded: boolean; unknownCost: boolean;
+  /** Devise du budget ; une demande dans une autre devise n'est jamais convertie (confirmation exigée). */
+  currency: string; currencyMismatch: boolean;
 }
 export interface GenerationCostInfo {
   type: "estimated" | "actual"; nature: CostNature; amount: number | null; currency: string; unit: string | null;
-  quantity: number | null; source: "published" | "reported" | "unknown"; attemptNo: number | null; createdAt: string;
+  quantity: number | null; source: "published" | "reported" | "unknown" | "presumed" | "confirmed"; attemptNo: number | null; createdAt: string;
 }
 export interface GenerationAttemptInfo {
   attemptNo: number; status: "submitting" | "running" | "succeeded" | "failed" | "abandoned";
@@ -64,6 +81,8 @@ export interface GenerationInfo {
   templateId: string; templateName: string | null; templateVersion: number | null; projectId: string | null; episodeId: string | null; sceneId: string | null;
   prompt: string; attemptCount: number; maxAttempts: number; nextRunAt: string; deadlineAt: string;
   cancelRequested: boolean; lastErrorCode: string | null; lastErrorMessage: string | null; budgetOverride: boolean;
+  /** Issue inconnue chez un fournisseur sans idempotence : jamais renvoyée automatiquement. */
+  outcomeUnknown: boolean; unknownResolution: UnknownResolution | null; unknownResolvedAt: string | null;
   estimated: { amount: number | null; currency: string; nature: CostNature };
   createdAt: string; startedAt: string | null; finishedAt: string | null;
 }
@@ -71,6 +90,9 @@ export interface GenerationDetail extends GenerationInfo {
   attempts: GenerationAttemptInfo[]; events: GenerationEventInfo[]; results: GenerationResultInfo[]; costs: GenerationCostInfo[];
 }
 export interface CostSummary {
+  /** Une ligne par nature ET par devise : réel et simulé, euros et dollars ne sont jamais additionnés. */
   nature: CostNature; currency: string; estimatedOpen: number; actual: number; unknownCount: number;
+  /** Coûts présumés (exécution probable sans résultat) inclus dans `actual`. */
+  presumed: number; unresolvedUnknown: number;
   byProvider: Array<{ adapterId: string; modelId: string; actual: number; count: number }>;
 }

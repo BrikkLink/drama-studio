@@ -33,13 +33,15 @@ export function CostsAndBudgets() {
         <h2 className="flex items-center gap-2 font-semibold"><Wallet size={20} className="text-brand-2" />Coûts des générations</h2>
         <div className="grid gap-2 sm:grid-cols-2">
           {costs.data?.items.map((c) => (
-            <div key={c.nature} className="rounded-xl border border-line p-3">
+            <div key={`${c.nature}-${c.currency}`} className="rounded-xl border border-line p-3">
               <div className="flex items-center justify-between gap-2">
-                <p className="font-medium">{c.nature === "real" ? "Dépenses réelles" : "Simulations"}</p>
+                <p className="font-medium">{c.nature === "real" ? "Dépenses réelles" : "Simulations"} · {c.currency}</p>
                 {c.nature === "simulated" && <SimulatedBadge />}
               </div>
               <p className="text-2xl font-bold">{formatMoney(c.actual, c.nature, c.currency)}</p>
               <p className="text-sm text-muted">Engagé (en cours) : {formatMoney(c.estimatedOpen, c.nature, c.currency)}</p>
+              {c.presumed > 0 && <p className="text-sm text-amber-300">dont présumé (exécuté sans résultat) : {formatMoney(c.presumed, c.nature, c.currency)}</p>}
+              {c.unresolvedUnknown > 0 && <p className="text-sm text-amber-300">{c.unresolvedUnknown} « résultat inconnu » à trancher (coût engagé)</p>}
               {c.unknownCount > 0 && <p className="text-sm text-amber-300">{c.unknownCount} coût(s) non communiqué(s) par le fournisseur</p>}
               {c.nature === "simulated" && <p className="text-xs text-muted">Aucune somme n'a été dépensée.</p>}
             </div>
@@ -59,7 +61,7 @@ export function CostsAndBudgets() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-medium">{b.scope === "user" ? "Tout le compte" : `${BUDGET_SCOPE_LABELS[b.scope]} « ${b.targetName ?? "?"} »`}</p>
-                    <p className="text-xs text-muted">{BUDGET_PERIOD_LABELS[b.period]} · {COST_NATURE_LABELS[b.nature]}</p>
+                    <p className="text-xs text-muted">{BUDGET_PERIOD_LABELS[b.period]} · {COST_NATURE_LABELS[b.nature]} · {b.currency}</p>
                   </div>
                   <div className="flex shrink-0 gap-1">
                     <button aria-label="Modifier le plafond" className="rounded-lg p-3 text-muted hover:text-cream" onClick={() => setEditing(b)}><Pencil size={20} /></button>
@@ -70,7 +72,7 @@ export function CostsAndBudgets() {
                 <div className="mt-2 h-3 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
                   <div className={`h-full ${pct >= 100 ? "bg-red-400" : "bg-brand"}`} style={{ width: `${pct}%` }} />
                 </div>
-                <p className="mt-1 text-sm">{used.toFixed(2)} / {b.limitAmount.toFixed(2)} € <span className="text-muted">(dépensé {b.spent.toFixed(2)} · engagé {b.committed.toFixed(2)})</span></p>
+                <p className="mt-1 text-sm">{used.toFixed(2)} / {b.limitAmount.toFixed(2)} {b.currency === "USD" ? "$" : "€"} <span className="text-muted">(dépensé {b.spent.toFixed(2)} · engagé {b.committed.toFixed(2)})</span></p>
               </li>
             );
           })}
@@ -98,7 +100,7 @@ function BudgetSheet({ budget, onClose, onDone }: { budget?: BudgetView; onClose
       const limitAmount = String(f.get("limit") ?? "").replace(",", ".");
       if (budget) return api.patch(`/api/budgets/${budget.id}`, { limitAmount });
       return api.post("/api/budgets", {
-        scope, period: f.get("period"), nature: f.get("nature"), limitAmount,
+        scope, period: f.get("period"), nature: f.get("nature"), currency: f.get("currency"), limitAmount,
         projectId: scope === "project" ? projectId : undefined, episodeId: scope === "episode" ? episodeId : undefined,
       });
     },
@@ -152,8 +154,18 @@ function BudgetSheet({ budget, onClose, onDone }: { budget?: BudgetView; onClose
             </div>
           </>
         )}
+        {!budget && (
+          <div>
+            <label className="label" htmlFor="b-currency">Devise</label>
+            <select id="b-currency" name="currency" className="input" defaultValue="EUR">
+              <option value="EUR">Euro (€)</option>
+              <option value="USD">Dollar ($) — tarifs publiés en dollars</option>
+            </select>
+            <p className="mt-1 text-xs text-muted">Seuls les coûts dans cette devise sont comptés : aucune conversion n'est inventée.</p>
+          </div>
+        )}
         <div>
-          <label className="label" htmlFor="b-limit">Plafond (€)</label>
+          <label className="label" htmlFor="b-limit">Plafond ({budget?.currency === "USD" ? "$" : budget ? "€" : "€ ou $"})</label>
           <input id="b-limit" name="limit" className="input" inputMode="decimal" required pattern="\d{1,8}([.,]\d{1,6})?" defaultValue={budget?.limitAmount ?? ""} />
         </div>
         <ErrorText error={error} />

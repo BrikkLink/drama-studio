@@ -57,3 +57,10 @@ sudo bash tests/system/keyring_permissions.sh                                   
 `GENERATION_WORKER` (true) · `GENERATION_LEASE_MS` (120000) · `GENERATION_POLL_MS` (3000) · `GENERATION_TICK_MS` (1000) · `GENERATION_BACKOFF_MS` ("30000,120000,600000") · `GENERATION_SUBMIT_TIMEOUT_MS` (90000, doit être < bail) · `GENERATION_ATTEMPT_TIMEOUT_MS` (15 min) · `GENERATION_DEADLINE_MS` (2 h) · `GENERATION_MAX_ATTEMPTS` (3) · `GENERATION_RATE_LIMIT_PER_MIN` (30) · `RATE_LIMIT_PER_MIN` (300) · `SIMULATED_PROVIDER_STATE_DIR` (facultatif : état du fournisseur simulé sur disque, pour les tests de redémarrage).
 Marqueurs du fournisseur simulé dans un prompt : `[[fail:code]]`, `[[fail:code:N]]`, `[[polls:N]]`, `[[hang]]`, `[[slow:MS]]`, `[[incomplete]]`, `[[corrupt]]`, `[[poll_fail:code]]`, `[[cost:X]]`, `[[async]]`.
 Tests : `generations.test.ts` (moteur, arrêts simulés à 7 points), `restart.test.ts` (vrai processus tué par SIGKILL / arrêté par SIGTERM puis relancé), `tests/e2e/generations.py` (téléphone + PC).
+
+## Vrais fournisseurs en développement (phase 4.4)
+- `REAL_PROVIDERS` (vide par défaut) · `PROVIDER_ENDPOINT_OVERRIDES` (tests : `cloudflare=http://127.0.0.1:PORT,huggingface=…`, boucle locale uniquement, refusé en production) · `PROVIDER_TIMEOUT_MS` (120000).
+- Faux serveurs : `apps/backend/test/fake-provider-servers.ts` (scénarios `#quota`, `#busy[:N]`, `#e400`, `#e500`, `#e408`, `#hangup`, `#slow:MS`, `#noimage`, `#badb64`, `#notimage`, `#huge`, `#html`, `#e402`, `#json`, `#empty`) ; pour le navigateur : `npx tsx tests/e2e/fake_servers.mts 4555 4556`.
+- Garde réseau : `apps/backend/test/network-guard.mjs` (vitest `setupFiles` ; `node --import …/network-guard.mjs` pour un processus lancé à la main).
+- Travailleur séparé : `pnpm --filter @drama/backend start:worker` (ou `node dist/worker.js`), API avec `GENERATION_WORKER=false`.
+- Tests : `real-providers.test.ts` (51), `restart.test.ts` (5, dont travailleur séparé), `migration.test.ts` (5), `tests/e2e/real_providers.py`.

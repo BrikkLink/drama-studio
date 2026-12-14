@@ -191,9 +191,9 @@ describe("Provider Hub — API", () => {
     const old = (await env.pool.query("select ciphertext, iv, auth_tag from provider_credentials where revoke_reason = 'replaced'")).rows[0];
     expect(old).toEqual({ ciphertext: null, iv: null, auth_tag: null });
     const usable = await resolveUsableCredential(shared().db, providerFor(), await userId("a@example.com"), "simulated-image");
-    expect(usable.apiKey).toBe(SECRET_A2);
+    expect(usable.credential.apiKey).toBe(SECRET_A2);
     const forB = await resolveUsableCredential(shared().db, providerFor(), await userId("b@example.com"), "simulated-image");
-    expect(forB.apiKey).toBe(SECRET_B);
+    expect(forB.credential.apiKey).toBe(SECRET_B);
   });
 
   it("clé incorrecte : bloque UNIQUEMENT ce fournisseur ; l'autre reste utilisable", async () => {
@@ -204,7 +204,7 @@ describe("Provider Hub — API", () => {
     const { db } = shared();
     const uid = await userId("a@example.com");
     await expect(resolveUsableCredential(db, providerFor(), uid, "simulated-media")).rejects.toMatchObject({ code: "provider_blocked" });
-    expect((await resolveUsableCredential(db, providerFor(), uid, "simulated-image")).apiKey).toBe(SECRET_A2);
+    expect((await resolveUsableCredential(db, providerFor(), uid, "simulated-image")).credential.apiKey).toBe(SECRET_A2);
     const list = (await call(A, "GET", "/api/providers")).json().adapters;
     expect(list.map((a: { account: { status: string } }) => a.account.status)).toEqual(["active", "error"]);
   });
@@ -216,7 +216,7 @@ describe("Provider Hub — API", () => {
     const { db } = shared();
     await expect(resolveUsableCredential(db, providerFor(), await userId("a@example.com"), "simulated-image")).rejects.toMatchObject({ code: "provider_blocked" });
     expect((await call(A, "POST", `/api/provider-accounts/${accA}/check`, {})).statusCode).toBe(409);
-    expect((await resolveUsableCredential(db, providerFor(), await userId("b@example.com"), "simulated-image")).apiKey).toBe(SECRET_B);
+    expect((await resolveUsableCredential(db, providerFor(), await userId("b@example.com"), "simulated-image")).credential.apiKey).toBe(SECRET_B);
     // Nouvelle clé après révocation : réactive le compte.
     const back = await call(A, "POST", `/api/provider-accounts/${accA}/credentials`, { apiKey: SECRET_A });
     expect(back.json().account.status).toBe("active");
@@ -317,8 +317,8 @@ describe("rotation et récupération (outil drama-credentials, vraie base)", () 
     expect(versions).toEqual([{ key_version: "v2" }]);
     const { db } = shared();
     const k2 = { registry: createRegistry({ simulated: true }), keyring: parseKeyring(`v2=${TEST_KEY_V2}`) };
-    expect((await resolveUsableCredential(db, k2, await userId("a@example.com"), "simulated-image")).apiKey).toBe(SECRET_A);
-    expect((await resolveUsableCredential(db, k2, await userId("b@example.com"), "simulated-image")).apiKey).toBe(SECRET_B);
+    expect((await resolveUsableCredential(db, k2, await userId("a@example.com"), "simulated-image")).credential.apiKey).toBe(SECRET_A);
+    expect((await resolveUsableCredential(db, k2, await userId("b@example.com"), "simulated-image")).credential.apiKey).toBe(SECRET_B);
     expect((await cli(["rotate"], V12)).stdout).toContain("0 re-chiffrée(s), 0 échec(s), 0 déjà à jour");
   });
 
@@ -370,11 +370,16 @@ async function setupTestEnvKeep(keyring: string) {
 
 // Garde-fou : aucun fichier source de ce paquet ne contient d'appel réseau en phase 4.1.
 describe("aucun appel réseau dans les adaptateurs", () => {
-  it("packages/providers ne contient ni fetch, ni http, ni https, ni net", async () => {
+  // Phase 4.4 (règle durcie, justifiée par l'arrivée des vrais adaptateurs) : un SEUL point d'appel réseau,
+  // `deps.fetch` dans http.ts, injecté par le registre ; aucun module réseau bas niveau ; simulateurs sans réseau.
+  it("packages/providers : un seul point d'appel réseau (http.ts), aucun dans les simulateurs", async () => {
     const dir = path.resolve(import.meta.dirname, "../../../packages/providers/src");
     for (const f of await readdir(dir)) {
       const src = await readFile(path.join(dir, f), "utf8");
-      expect(src, f).not.toMatch(/\bfetch\(|node:https?|node:net|from "(undici|axios|got)"/);
+      expect(src, f).not.toMatch(/node:https?|node:net|node:tls|node:dgram|from "(undici|axios|got|node-fetch)"/);
+      if (f === "http.ts") { expect(src).toMatch(/deps\.fetch\(/); continue; }
+      if (f === "index.ts") { expect(src.match(/globalThis\.fetch/g)?.length).toBe(1); continue; }
+      expect(src, f).not.toMatch(/\bfetch\(|globalThis\.fetch/);
     }
   });
 });

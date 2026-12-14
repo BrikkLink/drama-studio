@@ -19,8 +19,8 @@ const MESSAGES: Record<ProviderErrorCode, string> = {
 
 const RETRYABLE: ReadonlySet<ProviderErrorCode> = new Set(["timeout", "network", "provider_5xx", "rate_limited", "result_download_failed", "incomplete_result", "invalid_result"]);
 
-export function providerError(code: ProviderErrorCode, retryAfterSec?: number): ProviderError {
-  return { code, retryable: RETRYABLE.has(code), message: MESSAGES[code], ...(retryAfterSec ? { retryAfterSec } : {}) };
+export function providerError(code: ProviderErrorCode, retryAfterSec?: number, outcome?: ProviderError["outcome"]): ProviderError {
+  return { code, retryable: RETRYABLE.has(code), message: MESSAGES[code], ...(retryAfterSec ? { retryAfterSec } : {}), ...(outcome ? { outcome } : {}) };
 }
 
 /** Remplace toute occurrence d'un secret dans un texte (défense en profondeur avant journalisation). */

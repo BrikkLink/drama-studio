@@ -18,7 +18,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function engine(opts: Partial<ConstructorParameters<typeof GenerationEngine>[0]> = {}) {
   const ctx = env.app.dramaContext;
   return new GenerationEngine({
-    db: ctx.db, providers: ctx.providers, storage: ctx.storage,
+    db: ctx.db, providers: ctx.providers, storage: ctx.storage, importer: ctx.importer,
     leaseMs: 400, pollMs: 10, backoffMs: [20, 40, 60], submitTimeoutMs: 250, attemptTimeoutMs: 1200, ...opts,
   });
 }
@@ -215,8 +215,12 @@ describe("erreurs temporaires et définitives", () => {
     const b = (await create(A, ids.img, "simulated-image/image-free", "[[corrupt]]")).json().generation;
     expect(await settle(a.id)).toMatchObject({ status: "failed", last_error_code: "incomplete_result", attempt_count: 3 });
     expect(await settle(b.id)).toMatchObject({ status: "failed", last_error_code: "invalid_result", attempt_count: 3 });
-    expect(await counts(a.id)).toMatchObject({ results: 0, assets: 0, actual_costs: 0 });
-    expect(await counts(b.id)).toMatchObject({ results: 0, assets: 0, actual_costs: 0 });
+    // Phase 4.4 (changement justifié) : le fournisseur a répondu « terminé », la génération a donc eu lieu et a pu être
+    // facturée → un coût PRÉSUMÉ par tentative (ici simulé, jamais une dépense réelle). Toujours rien dans l'Asset Vault.
+    expect(await counts(a.id)).toMatchObject({ results: 0, assets: 0, actual_costs: 3 });
+    expect(await counts(b.id)).toMatchObject({ results: 0, assets: 0, actual_costs: 3 });
+    const src = (await env.pool.query("select distinct source, nature from cost_records where request_id in ($1, $2) and type = 'actual'", [a.id, b.id])).rows;
+    expect(src).toEqual([{ source: "presumed", nature: "simulated" }]);
   });
 
   it("échec pendant l'interrogation d'une tâche asynchrone", async () => {

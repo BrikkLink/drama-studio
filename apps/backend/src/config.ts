@@ -1,5 +1,6 @@
 import path from "node:path";
 import { z } from "zod";
+import type { RealProviderId } from "@drama/providers";
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -26,6 +27,15 @@ const schema = z.object({
   ENABLE_SIMULATED_PROVIDERS: z.enum(["true", "false"]).optional(),
   /** Dossier où le fournisseur simulé garde son état (pour survivre au redémarrage du studio). Tests et démo. */
   SIMULATED_PROVIDER_STATE_DIR: z.string().min(1).optional(),
+  /**
+   * Vrais fournisseurs activés (liste séparée par des virgules : cloudflare, huggingface). VIDE par défaut :
+   * aucun vrai fournisseur n'existe sur le serveur tant que cette variable n'est pas renseignée explicitement.
+   */
+  REAL_PROVIDERS: z.string().regex(/^((cloudflare|huggingface)(,(cloudflare|huggingface))*)?$/).default("")
+    .transform((s) => (s ? [...new Set(s.split(","))] as RealProviderId[] : [])),
+  /** TESTS UNIQUEMENT : « cloudflare=http://127.0.0.1:4555,… » → faux serveur local. Refusé en production et hors boucle locale. */
+  PROVIDER_ENDPOINT_OVERRIDES: z.string().default(""),
+  PROVIDER_TIMEOUT_MS: z.coerce.number().int().min(100).default(120_000),
   // ---- moteur de génération (phase 4.3)
   GENERATION_WORKER: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
   GENERATION_LEASE_MS: z.coerce.number().int().min(200).default(120_000),
@@ -43,9 +53,23 @@ const schema = z.object({
   GENERATION_RATE_LIMIT_PER_MIN: z.coerce.number().int().min(1).default(30),
 }).refine((c) => c.GENERATION_LEASE_MS > c.GENERATION_SUBMIT_TIMEOUT_MS, { path: ["GENERATION_LEASE_MS"], message: "doit dépasser GENERATION_SUBMIT_TIMEOUT_MS" });
 
-export type AppConfig = Omit<z.infer<typeof schema>, "RP_ID" | "ENABLE_SIMULATED_PROVIDERS"> & {
+export type AppConfig = Omit<z.infer<typeof schema>, "RP_ID" | "ENABLE_SIMULATED_PROVIDERS" | "REAL_PROVIDERS" | "PROVIDER_ENDPOINT_OVERRIDES"> & {
   RP_ID: string; isProd: boolean; simulatedProviders: boolean;
+  realProviders: RealProviderId[]; providerEndpointOverrides: Partial<Record<RealProviderId, string>>;
 };
+
+/** Origines de remplacement : boucle locale uniquement, jamais en production. */
+function parseOverrides(raw: string, isProd: boolean): Partial<Record<RealProviderId, string>> {
+  if (!raw) return {};
+  if (isProd) throw new Error("Configuration invalide : PROVIDER_ENDPOINT_OVERRIDES (interdit en production)");
+  const out: Partial<Record<RealProviderId, string>> = {};
+  for (const part of raw.split(",")) {
+    const m = /^(cloudflare|huggingface)=(http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{2,5})$/.exec(part.trim());
+    if (!m) throw new Error("Configuration invalide : PROVIDER_ENDPOINT_OVERRIDES (boucle locale uniquement)");
+    out[m[1] as RealProviderId] = m[2]!;
+  }
+  return out;
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = schema.safeParse(env);
@@ -54,10 +78,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     const keys = parsed.error.issues.map((i) => i.path.join(".")).join(", ");
     throw new Error(`Configuration invalide : ${keys}`);
   }
-  const { ENABLE_SIMULATED_PROVIDERS, ...data } = parsed.data;
+  const { ENABLE_SIMULATED_PROVIDERS, REAL_PROVIDERS, PROVIDER_ENDPOINT_OVERRIDES, ...data } = parsed.data;
   const isProd = data.NODE_ENV === "production";
   return {
     ...data,
+    realProviders: REAL_PROVIDERS,
+    providerEndpointOverrides: parseOverrides(PROVIDER_ENDPOINT_OVERRIDES, isProd),
     simulatedProviders: ENABLE_SIMULATED_PROVIDERS ? ENABLE_SIMULATED_PROVIDERS === "true" : !isProd,
     STORAGE_DIR: path.resolve(data.STORAGE_DIR),
     RP_ID: data.RP_ID ?? new URL(data.WEB_ORIGIN).hostname,

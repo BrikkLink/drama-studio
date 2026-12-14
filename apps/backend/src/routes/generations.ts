@@ -11,7 +11,7 @@ import {
   generationResults, inArray, isNull, promptTemplateVersions, promptTemplates, sql, type Database,
 } from "@drama/database";
 import {
-  budgetCreateSchema, budgetUpdateSchema, generationCreateSchema, generationEstimateSchema, generationRetrySchema, GENERATION_STATUSES,
+  budgetCreateSchema, budgetUpdateSchema, generationCreateSchema, generationEstimateSchema, generationRetrySchema, unknownResolveSchema, GENERATION_STATUSES,
   type CostNature, type CostSummary, type GenerationDetail, type GenerationInfo,
 } from "@drama/shared";
 import type { AppContext } from "../app.js";
@@ -96,6 +96,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
         projectId: r.projectId, episodeId: r.episodeId, sceneId: r.sceneId, prompt: r.renderedPrompt,
         attemptCount: r.attemptCount, maxAttempts: r.maxAttempts, nextRunAt: r.nextRunAt.toISOString(), deadlineAt: r.deadlineAt.toISOString(),
         cancelRequested: Boolean(r.cancelRequestedAt), lastErrorCode: r.lastErrorCode, lastErrorMessage: r.lastErrorMessage, budgetOverride: r.budgetOverride,
+        outcomeUnknown: r.outcomeUnknown, unknownResolution: (r.unknownResolution as GenerationInfo["unknownResolution"]) ?? null, unknownResolvedAt: r.unknownResolvedAt?.toISOString() ?? null,
         estimated: { amount: num(e?.amount), currency: e?.currency ?? "EUR", nature: r.costNature },
         createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
       };
@@ -140,7 +141,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     const input = generationEstimateSchema.parse(req.body);
     const p = await plan(user.id, input);
     const amount = p.estimate?.amount ?? null;
-    const checks = await evaluateBudgets(db, user.id, { projectId: p.projectId, episodeId: p.episodeId }, p.nature, amount);
+    const checks = await evaluateBudgets(db, user.id, { projectId: p.projectId, episodeId: p.episodeId }, p.nature, amount, { currency: p.estimate?.currency });
     return {
       prompt: p.preview.text, nature: p.nature, simulated: p.nature === "simulated",
       estimate: p.estimate ? { amount: p.estimate.amount, currency: p.estimate.currency, unit: p.estimate.unit, quantity: p.estimate.quantity } : null,
@@ -171,7 +172,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
 
     const amount = p.estimate?.amount ?? null;
     const created = await db.transaction(async (tx) => {
-      const checks = await evaluateBudgets(tx, user.id, { projectId: p.projectId, episodeId: p.episodeId }, p.nature, amount, { lock: true });
+      const checks = await evaluateBudgets(tx, user.id, { projectId: p.projectId, episodeId: p.episodeId }, p.nature, amount, { lock: true, currency: p.estimate?.currency });
       const exceeded = checks.filter((c) => c.exceeded);
       if (exceeded.length && !confirmBudgetOverride) {
         throw Object.assign(new HttpError(409, "budget_exceeded", budgetMessage(checks)), { budgets: exceeded });
@@ -259,26 +260,80 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     await db.transaction(async (tx) => {
       const r = await owned(user.id, id, tx);
       if (r.status !== "failed") throw new HttpError(409, "not_failed", "Seule une génération échouée peut être relancée");
+      if (r.outcomeUnknown && !r.unknownResolution) {
+        throw new HttpError(409, "unknown_outcome_unresolved", "Résultat inconnu : indique d'abord si la génération a eu lieu chez le fournisseur (aucune relance tant que ce n'est pas tranché)");
+      }
+      await requeue(tx, r, user.id, confirmBudgetOverride, "relance manuelle");
+    });
+    await logActivity(db, req, "generation.retry", { entityType: "generation", entityId: id });
+    return { generation: await detail(await owned(user.id, id)) };
+  });
+
+  /** Remet une génération échouée en file (relance manuelle ou résolution « relancer ») : clé, budget et autorisations revérifiés. */
+  async function requeue(tx: Tx, r: RequestRow, userId: string, confirmBudgetOverride: boolean | undefined, reason: string) {
       if (r.manualRetries >= 20) throw new HttpError(409, "too_many_retries", "Trop de relances manuelles pour cette génération");
-      await resolveUsableCredential(tx as unknown as Database, providers, user.id, r.adapterId);
+      await resolveUsableCredential(tx as unknown as Database, providers, userId, r.adapterId);
       const est = (await tx.select().from(costRecords).where(and(eq(costRecords.requestId, r.id), eq(costRecords.type, "estimated"))))[0];
-      const checks = await evaluateBudgets(tx, user.id, { projectId: r.projectId, episodeId: r.episodeId }, r.costNature, num(est?.amount), { lock: true });
+      const checks = await evaluateBudgets(tx, userId, { projectId: r.projectId, episodeId: r.episodeId }, r.costNature, num(est?.amount), { lock: true, currency: est?.currency, excludeRequestId: r.id });
       const exceeded = checks.filter((c) => c.exceeded);
       if (exceeded.length && !confirmBudgetOverride) throw Object.assign(new HttpError(409, "budget_exceeded", budgetMessage(checks)), { budgets: exceeded });
       for (const b of exceeded) {
-        await tx.insert(budgetOverrides).values({ ownerId: user.id, requestId: r.id, budgetId: b.budgetId, limitAmount: String(b.limit), projectedAmount: b.projected === null ? null : String(b.projected), reason: "relance" })
+        await tx.insert(budgetOverrides).values({ ownerId: userId, requestId: r.id, budgetId: b.budgetId, limitAmount: String(b.limit), projectedAmount: b.projected === null ? null : String(b.projected), reason: "relance" })
           .onConflictDoNothing();
       }
-      await setActor(tx, "relance manuelle");
+      await setActor(tx, reason);
       await tx.update(generationRequests).set({
         status: "queued", finishedAt: null, nextRunAt: new Date(), manualRetries: r.manualRetries + 1,
         maxAttempts: Math.min(50, r.attemptCount + config.GENERATION_MAX_ATTEMPTS), budgetOverride: r.budgetOverride || exceeded.length > 0,
         deadlineAt: new Date(Date.now() + config.GENERATION_DEADLINE_MS), cancelRequestedAt: null,
       }).where(and(eq(generationRequests.id, r.id), eq(generationRequests.status, "failed")));
+  }
+
+  /**
+   * Résolution contrôlée d'un « résultat inconnu » (fournisseur sans idempotence). Une seule résolution, définitive.
+   *  - not_executed : rien n'a tourné → aucun coût, la demande reste échouée (relance normale ensuite possible) ;
+   *  - executed     : a tourné, résultat perdu → coût CONFIRMÉ pour la tentative en cause ;
+   *  - resubmit     : relance malgré le risque de doublon (acceptation explicite) → coût PRÉSUMÉ de la tentative
+   *                   en cause compté dans les budgets, puis nouvelle tentative avec une NOUVELLE clé.
+   */
+  app.post("/api/generations/:id/resolve-unknown", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const body = unknownResolveSchema.parse(req.body);
+    await db.transaction(async (tx) => {
+      const r = await owned(user.id, id, tx);
+      if (!r.outcomeUnknown || r.status !== "failed") throw new HttpError(409, "not_unknown_outcome", "Cette génération n'est pas en « résultat inconnu »");
+      if (r.unknownResolution) throw new HttpError(409, "already_resolved", "Ce résultat inconnu a déjà été tranché");
+      const [att] = await tx.select().from(generationAttempts)
+        .where(and(eq(generationAttempts.requestId, r.id), eq(generationAttempts.errorCode, "unknown_outcome")))
+        .orderBy(desc(generationAttempts.attemptNo)).limit(1);
+      if (!att) throw new HttpError(409, "not_unknown_outcome", "Tentative en cause introuvable");
+      const resolution = body.decision === "resubmit" ? "resubmitted" : body.decision;
+      if (body.decision === "executed") await engineCost(tx, r, att.id, "confirmed");
+      if (body.decision === "resubmit") await engineCost(tx, r, att.id, "presumed");
+      await tx.update(generationRequests).set({ unknownResolution: resolution, unknownResolvedAt: new Date() }).where(eq(generationRequests.id, r.id));
+      await tx.insert(generationEvents).values({
+        requestId: r.id, fromStatus: "failed", toStatus: "failed", attemptNo: att.attemptNo, actor: "user",
+        reason: body.decision === "not_executed" ? "résultat inconnu tranché : rien n'a été exécuté (déclaré par l'utilisateur)"
+          : body.decision === "executed" ? "résultat inconnu tranché : exécuté sans résultat récupérable, coût confirmé"
+          : "résultat inconnu : relance acceptée malgré le risque de doublon (coût présumé compté)",
+      });
+      if (body.decision === "resubmit") {
+        await requeue(tx, { ...r, unknownResolution: resolution }, user.id, body.confirmBudgetOverride, "relance après résultat inconnu (risque de doublon accepté)");
+      }
     });
-    await logActivity(db, req, "generation.retry", { entityType: "generation", entityId: id });
+    await logActivity(db, req, "generation.resolve_unknown", { entityType: "generation", entityId: id, meta: { decision: body.decision } });
     return { generation: await detail(await owned(user.id, id)) };
   });
+
+  /** Coût de la tentative en cause (même calcul et même devise que le moteur ; une seule ligne par tentative). */
+  async function engineCost(tx: Tx, r: RequestRow, attemptId: string, source: "presumed" | "confirmed") {
+    const [est] = await tx.select().from(costRecords).where(and(eq(costRecords.requestId, r.id), eq(costRecords.type, "estimated")));
+    await tx.insert(costRecords).values({
+      ownerId: r.ownerId, requestId: r.id, attemptId, projectId: r.projectId, episodeId: r.episodeId, adapterId: r.adapterId, modelId: r.modelId,
+      type: "actual", nature: r.costNature, amount: est?.amount ?? null, currency: est?.currency ?? "EUR", unit: est?.unit ?? null, quantity: est?.quantity ?? null, source,
+    }).onConflictDoNothing();
+  }
 
   // ------------------------------------------------------------ budgets
 
@@ -286,7 +341,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     const rows = await db.select().from(budgets).where(and(eq(budgets.ownerId, userId), isNull(budgets.archivedAt))).orderBy(budgets.createdAt);
     const out = [];
     for (const b of rows) {
-      const [c] = (await evaluateBudgets(db, userId, { projectId: b.projectId, episodeId: b.episodeId }, b.nature, 0)).filter((x) => x.budgetId === b.id);
+      const [c] = (await evaluateBudgets(db, userId, { projectId: b.projectId, episodeId: b.episodeId }, b.nature, 0, { currency: b.currency })).filter((x) => x.budgetId === b.id);
       out.push({ id: b.id, scope: b.scope, projectId: b.projectId, episodeId: b.episodeId, period: b.period, nature: b.nature, limitAmount: Number(b.limitAmount),
         currency: b.currency, targetName: c?.targetName ?? null, spent: c?.spent ?? 0, committed: c?.committed ?? 0 });
     }
@@ -301,7 +356,7 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     if (b.projectId) await ownedProject(db, user.id, b.projectId);
     if (b.episodeId) await ownedEpisode(db, user.id, b.episodeId);
     const [row] = await db.insert(budgets).values({
-      ownerId: user.id, scope: b.scope, projectId: b.projectId ?? null, episodeId: b.episodeId ?? null, period: b.period, nature: b.nature, limitAmount: String(b.limitAmount),
+      ownerId: user.id, scope: b.scope, projectId: b.projectId ?? null, episodeId: b.episodeId ?? null, period: b.period, nature: b.nature, currency: b.currency, limitAmount: String(b.limitAmount),
     }).onConflictDoNothing().returning();
     if (!row) throw new HttpError(409, "budget_exists", "Un budget actif existe déjà pour cette portée, cette période et cette nature");
     await logActivity(db, req, "budget.create", { entityType: "budget", entityId: row.id, meta: { scope: b.scope, period: b.period, nature: b.nature, limit: b.limitAmount } });
@@ -343,17 +398,27 @@ export async function generationRoutes(app: FastifyInstance, ctx: AppContext) {
     if (q.episodeId) await ownedEpisode(db, user.id, q.episodeId);
     const scope = sql`${q.projectId ? sql`and c.project_id = ${q.projectId}::uuid` : sql``} ${q.episodeId ? sql`and c.episode_id = ${q.episodeId}::uuid` : sql``}`;
     const out: CostSummary[] = [];
-    for (const nature of ["real", "simulated"] as const) {
-      const [t] = (await db.execute<{ actual: string | null; open: string | null; unknown: number }>(sql`
-        select (select sum(amount) from cost_records c where c.owner_id = ${user.id} and c.type = 'actual' and c.nature = ${nature} ${scope}) as actual,
+    // Une ligne par (nature, devise) : réel/simulé et €/$ ne sont JAMAIS additionnés ensemble.
+    const groups = (await db.execute<{ nature: "real" | "simulated"; currency: string }>(sql`
+      select distinct nature, currency from cost_records c where c.owner_id = ${user.id} ${scope}`)).rows;
+    for (const nature of ["real", "simulated"] as const) if (!groups.some((g) => g.nature === nature && g.currency === "EUR")) groups.push({ nature, currency: "EUR" });
+    groups.sort((x, y) => (x.nature === y.nature ? x.currency.localeCompare(y.currency) : x.nature === "real" ? -1 : 1));
+    for (const { nature, currency } of groups) {
+      const [t] = (await db.execute<{ actual: string | null; presumed: string | null; open: string | null; unknown: number; unresolved: number }>(sql`
+        select (select sum(amount) from cost_records c where c.owner_id = ${user.id} and c.type = 'actual' and c.nature = ${nature} and c.currency = ${currency} ${scope}) as actual,
+               (select sum(amount) from cost_records c where c.owner_id = ${user.id} and c.type = 'actual' and c.source = 'presumed' and c.nature = ${nature} and c.currency = ${currency} ${scope}) as presumed,
                (select sum(c.amount) from cost_records c join generation_requests r on r.id = c.request_id
-                 where c.owner_id = ${user.id} and c.type = 'estimated' and c.nature = ${nature} and r.status in ('queued','preparing','running') ${scope}) as open,
-               (select count(*)::int from cost_records c where c.owner_id = ${user.id} and c.nature = ${nature} and c.amount is null ${scope}) as unknown`)).rows;
+                 where c.owner_id = ${user.id} and c.type = 'estimated' and c.nature = ${nature} and c.currency = ${currency}
+                   and (r.status in ('queued','preparing','running') or (r.status = 'failed' and r.outcome_unknown and r.unknown_resolution is null)) ${scope}) as open,
+               (select count(*)::int from cost_records c where c.owner_id = ${user.id} and c.nature = ${nature} and c.currency = ${currency} and c.amount is null ${scope}) as unknown,
+               (select count(*)::int from generation_requests r join cost_records c on c.request_id = r.id and c.type = 'estimated'
+                 where r.owner_id = ${user.id} and r.cost_nature = ${nature} and c.currency = ${currency} and r.status = 'failed' and r.outcome_unknown and r.unknown_resolution is null ${scope}) as unresolved`)).rows;
       const by = (await db.execute<{ adapter_id: string; model_id: string; actual: string; n: number }>(sql`
         select adapter_id, model_id, coalesce(sum(amount), 0) as actual, count(*)::int as n from cost_records c
-        where c.owner_id = ${user.id} and c.type = 'actual' and c.nature = ${nature} ${scope}
+        where c.owner_id = ${user.id} and c.type = 'actual' and c.nature = ${nature} and c.currency = ${currency} ${scope}
         group by adapter_id, model_id order by 3 desc`)).rows;
-      out.push({ nature, currency: "EUR", estimatedOpen: Number(t?.open ?? 0), actual: Number(t?.actual ?? 0), unknownCount: t?.unknown ?? 0,
+      out.push({ nature, currency, estimatedOpen: Number(t?.open ?? 0), actual: Number(t?.actual ?? 0), presumed: Number(t?.presumed ?? 0),
+        unknownCount: t?.unknown ?? 0, unresolvedUnknown: t?.unresolved ?? 0,
         byProvider: by.map((x) => ({ adapterId: x.adapter_id, modelId: x.model_id, actual: Number(x.actual), count: x.n })) });
     }
     return { items: out };

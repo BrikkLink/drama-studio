@@ -284,8 +284,10 @@ export const PROVIDER_STATUS_LABELS: Record<ProviderAccountStatus, string> = {
 /** Clé API : caractères imprimables sans espace. La valeur n'est jamais renvoyée ni journalisée. */
 export const apiKeySchema = z.string().trim().min(8, "Clé trop courte").max(4096, "Clé trop longue")
   .regex(/^[\x21-\x7e]+$/, "La clé contient des caractères non autorisés (espaces, accents…)");
-export const providerAccountCreateSchema = z.object({ adapterId: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/), apiKey: apiKeySchema });
-export const providerCredentialSchema = z.object({ apiKey: apiKeySchema });
+/** Identifiant de compte chez le fournisseur (ex. Account ID Cloudflare). Non secret, mais chiffré avec la clé. */
+export const providerAccountIdSchema = z.string().trim().regex(/^[A-Za-z0-9_-]{6,100}$/, "Identifiant de compte invalide");
+export const providerAccountCreateSchema = z.object({ adapterId: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/), apiKey: apiKeySchema, accountId: providerAccountIdSchema.optional() });
+export const providerCredentialSchema = z.object({ apiKey: apiKeySchema, accountId: providerAccountIdSchema.optional() });
 export const confirmSchema = z.object({ confirm: z.literal(true) });
 
 export interface ProviderCredentialInfo {
@@ -299,6 +301,12 @@ export interface ProviderAccountInfo {
 export interface ProviderAdapterInfo {
   id: string; label: string; kinds: GenerationKind[]; simulated: boolean; docsUrl: string | null; verifiedAt: string | null;
   models: number; account: ProviderAccountInfo | null;
+  /** Champs d'identifiant à saisir (métadonnées seulement, jamais de valeur). */
+  credentialFields: Array<{ name: "apiKey" | "accountId"; label: string; secret: boolean; pattern: string; help: string }>;
+  supportsIdempotency: boolean; supportsCancel: boolean;
+  capabilities: { async: boolean; referenceImages: boolean; progress: boolean; reportsActualCost: boolean; freeConnectionCheck: boolean };
+  limits: { maxPromptChars: number; maxOutputsPerRequest: number; requestsPerMinute: number | null; freeAllocation: string | null; requestTimeoutSec: number; maxResultBytes: number };
+  usageTerms: string | null; notes: string[];
 }
 export interface ProviderModelInfo {
   adapterId: string; modelId: string; kind: GenerationKind; label: string; simulated: boolean;

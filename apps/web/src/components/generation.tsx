@@ -62,14 +62,16 @@ export function LaunchGeneration({ context }: { context: Record<string, unknown>
   return (
     <div className="space-y-3 rounded-xl border border-brand p-3" data-testid="launch-panel">
       <div className="flex items-center justify-between gap-2">
-        <p className="font-semibold">Coût estimé : {formatMoney(est.estimate?.amount ?? null, est.nature)}</p>
+        <p className="font-semibold">Coût estimé : {formatMoney(est.estimate?.amount ?? null, est.nature, est.estimate?.currency)}</p>
         {est.simulated && <SimulatedBadge />}
       </div>
-      {est.simulated && <p className="text-sm text-muted">Fournisseur simulé : aucun appel externe, aucun crédit consommé, aucune dépense réelle.</p>}
+      {est.simulated
+        ? <p className="text-sm text-muted">Fournisseur simulé : aucun appel externe, aucun crédit consommé, aucune dépense réelle.</p>
+        : <p className="text-sm text-amber-200">Fournisseur réel : cette génération peut consommer des crédits ou être facturée.</p>}
       {est.budgets.map((b) => (
         <p key={b.budgetId} className={`text-sm ${b.exceeded ? "text-red-300" : "text-muted"}`}>
           Budget {b.scope === "user" ? "du compte" : b.scope === "project" ? `projet « ${b.targetName} »` : `épisode « ${b.targetName} »`} ({COST_NATURE_LABELS[b.nature].toLowerCase()}) :
-          {" "}{b.projected === null ? "?" : b.projected.toFixed(2)} / {b.limit.toFixed(2)} €
+          {" "}{b.currencyMismatch ? `devise différente (${est.estimate?.currency} ≠ ${b.currency}), confirmation requise` : `${b.projected === null ? "?" : b.projected.toFixed(2)} / ${b.limit.toFixed(2)} ${b.currency === "USD" ? "$" : "€"}`}
         </p>
       ))}
       {overBudget && (

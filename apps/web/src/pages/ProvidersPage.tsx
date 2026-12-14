@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FlaskConical, KeyRound, PlugZap, ShieldCheck, ShieldOff } from "lucide-react";
+import { AlertTriangle, ArrowLeft, FlaskConical, KeyRound, PlugZap, ShieldCheck, ShieldOff } from "lucide-react";
 import { Link } from "react-router";
 import {
   GENERATION_KIND_LABELS, PROVIDER_STATUS_LABELS, type ProviderAccountInfo, type ProviderAdapterInfo, type ProviderAccountStatus,
@@ -66,9 +66,9 @@ function ProviderCard({ adapter, canSave }: { adapter: ProviderAdapterInfo; canS
   const onFail = (e: unknown) => { setNote(null); setError(errorMessage(e)); };
 
   const save = useMutation({
-    mutationFn: (apiKey: string) => account
-      ? api.post<CheckResponse>(`/api/provider-accounts/${account.id}/credentials`, { apiKey })
-      : api.post<CheckResponse>("/api/provider-accounts", { adapterId: adapter.id, apiKey }),
+    mutationFn: (fields: { apiKey: string; accountId?: string }) => account
+      ? api.post<CheckResponse>(`/api/provider-accounts/${account.id}/credentials`, fields)
+      : api.post<CheckResponse>("/api/provider-accounts", { adapterId: adapter.id, ...fields }),
     onSuccess: onDone, onError: onFail,
   });
   const check = useMutation({ mutationFn: () => api.post<CheckResponse>(`/api/provider-accounts/${account!.id}/check`), onSuccess: onDone, onError: onFail });
@@ -77,9 +77,11 @@ function ProviderCard({ adapter, canSave }: { adapter: ProviderAdapterInfo; canS
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
-    const apiKey = String(new FormData(form).get("apiKey") ?? "").trim();
-    form.reset(); // la clé ne reste pas dans la page
-    if (apiKey) save.mutate(apiKey);
+    const data = new FormData(form);
+    const apiKey = String(data.get("apiKey") ?? "").trim();
+    const accountId = String(data.get("accountId") ?? "").trim();
+    form.reset(); // les identifiants ne restent pas dans la page
+    if (apiKey) save.mutate({ apiKey, ...(accountId ? { accountId } : {}) });
   };
   const busy = save.isPending || check.isPending || revoke.isPending;
 
@@ -95,6 +97,22 @@ function ProviderCard({ adapter, canSave }: { adapter: ProviderAdapterInfo; canS
       {adapter.simulated && (
         <p className="flex items-center gap-2 rounded-xl bg-line/60 p-3 text-sm"><FlaskConical size={18} className="shrink-0 text-brand-2" />Simulateur de test : aucune génération réelle, aucun coût, aucun appel externe.</p>
       )}
+      {!adapter.simulated && !adapter.supportsIdempotency && (
+        <p className="flex gap-2 rounded-xl bg-amber-500/10 p-3 text-sm text-amber-200"><AlertTriangle size={18} className="shrink-0" />
+          Pas de protection contre les doublons chez ce fournisseur : si une réponse se perd, la génération passe en « résultat inconnu » et rien n'est relancé sans ton accord.</p>
+      )}
+      <details className="rounded-xl border border-line p-3 text-sm" data-testid="provider-capabilities">
+        <summary className="min-h-8 cursor-pointer font-medium">Capacités et limites</summary>
+        <ul className="mt-2 space-y-1 text-muted">
+          <li>Réponse : {adapter.capabilities.async ? "tâche suivie (asynchrone)" : "immédiate"} · images de référence : {adapter.capabilities.referenceImages ? "oui" : "non"}</li>
+          <li>Coût réel renvoyé : {adapter.capabilities.reportsActualCost ? "oui" : "non (coût publié utilisé)"} · annulation : {adapter.supportsCancel ? "oui" : "non"}</li>
+          <li>Prompt : {adapter.limits.maxPromptChars.toLocaleString("fr-BE")} caractères max · débit : {adapter.limits.requestsPerMinute ? `${adapter.limits.requestsPerMinute}/min` : "non publié"}</li>
+          <li>Offre gratuite : {adapter.limits.freeAllocation ?? "aucune"} · délai max : {adapter.limits.requestTimeoutSec} s</li>
+          {adapter.usageTerms && <li>Conditions : {adapter.usageTerms}</li>}
+          {adapter.notes.map((n) => <li key={n}>• {n}</li>)}
+          {adapter.docsUrl && <li><a className="underline" href={adapter.docsUrl} target="_blank" rel="noreferrer">Documentation</a>{adapter.verifiedAt ? ` (vérifiée le ${new Date(adapter.verifiedAt).toLocaleDateString("fr-BE")})` : ""}</li>}
+        </ul>
+      </details>
       <p className="text-sm">
         {account?.credential
           ? <>Clé enregistrée <span className="font-mono">••••{account.credential.last4}</span> · le {new Date(account.credential.createdAt).toLocaleDateString("fr-BE")}</>
@@ -105,6 +123,14 @@ function ProviderCard({ adapter, canSave }: { adapter: ProviderAdapterInfo; canS
       <ErrorText error={error} />
 
       <form onSubmit={submit} className="mt-auto space-y-2" autoComplete="off">
+        {adapter.credentialFields.filter((f) => f.name === "accountId").map((f) => (
+          <div key={f.name}>
+            <label className="label" htmlFor={`acc-${adapter.id}`}>{f.label}</label>
+            <input id={`acc-${adapter.id}`} name="accountId" type="text" className="input font-mono" autoComplete="off" spellCheck={false}
+              autoCapitalize="off" pattern={f.pattern.replace(/^\^|\$$/g, "")} required disabled={!canSave || busy} aria-describedby={`acc-help-${adapter.id}`} />
+            <p id={`acc-help-${adapter.id}`} className="mt-1 text-xs text-muted">{f.help}</p>
+          </div>
+        ))}
         <label className="label" htmlFor={`key-${adapter.id}`}>{account?.credential ? "Remplacer la clé" : "Clé API"}</label>
         <input id={`key-${adapter.id}`} name="apiKey" type="password" className="input font-mono" autoComplete="off" spellCheck={false}
           autoCapitalize="off" minLength={8} maxLength={4096} required disabled={!canSave || busy} placeholder="Colle la clé ici" />
