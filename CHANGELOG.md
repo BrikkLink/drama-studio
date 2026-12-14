@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0 — 14/12/2026 — Phase 4.9 : worker média (FFmpeg réel, local)
+- Phase 4.8 validée par Kuros (14/12/2026) et clôturée.
+- **Worker média** : opérations fermées `check`, `trim`, `mix_lines`, `assemble`, `render_final` traduites par le serveur en arguments FFmpeg ; aucun shell, aucune commande venant du navigateur.
+- **Contrôle technique** de chaque fichier (décodage complet, format, dimensions, durée, audio, décalage audio / vidéo) ; un résultat en échec n'entre pas dans l'Asset Vault.
+- **Rendu vertical 1080 × 1920** H.264 / H.265, sous-titres incrustés ou en piste, normalisation sonore EBU R128 (critères 13 et 14 du cahier des charges, sur fichiers de test).
+- Processus isolé : `prlimit` mémoire / CPU, délai puis arrêt forcé, taille plafonnée, dossier de travail dédié ; originaux jamais modifiés.
+- File `media_jobs` : bail, reprise après panne sans doublon, relance, annulation, idempotence, historique écrit par la base.
+- Page **Worker média** (`/production/media`) téléphone + PC, résultats lus directement dans le navigateur.
+- Paquet `@drama/media-engine` ; migration **0013** (ajouts seuls).
+- **Changements de comportement signalés** : le travailleur démarre aussi la boucle du worker média (`services`) ; le sélecteur de fichiers accepte les vidéos et transmet le nom du fichier choisi ; `LocalStorage.pathOf` (lecture seule) ; nouveaux 409 `media_jobs_transition`, `media_jobs_frozen`.
+
 ## 0.12.0 — 14/12/2026 — Phase 4.8 : lip sync et performance de personnage (tout simulé)
 - **Répliques enrichies** : fichier audio de l'Asset Vault (durée **mesurée**), rythme, articulation, pauses avant / après, décalage son / image, émotion, continuation d'une réplique coupée par un changement de plan.
 - **Pistes labiales versionnées** (`drama-lipsync/1`) : phonèmes (règles du français), syllabes, mots, 15 visèmes MPEG-4, pauses, images clés de bouche ; durée estimée / mesurée distinguée ; validée = figée par la base ; obsolète si la réplique change.

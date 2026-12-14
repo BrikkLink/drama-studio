@@ -234,3 +234,9 @@ Les moteurs IA ne sont que des exécutants. La cohérence vit dans le studio, ve
 - `LipSyncEngine` (`apps/backend/src/lib/lipsync-engine.ts`) : mêmes garanties que le moteur 4.3, exécuté dans la même boucle (`companions`), file `lipsync_jobs` séparée.
 - Versions figées par la base : piste validée, performance verrouillée, historique des tâches en ajout seul.
 
+## Phase 4.9 — worker média
+- Détails : [docs/MEDIA_WORKER.md](docs/MEDIA_WORKER.md).
+- `@drama/media-engine` : traduction d'une opération validée en arguments FFmpeg, exécution isolée (`prlimit`, délai, taille, environnement réduit), lecture ffprobe, décodage complet.
+- `MediaEngine` (`apps/backend/src/lib/media-engine.ts`) : file `media_jobs`, boucle propre démarrée avec le travailleur (option `services` de `GenerationEngine`), résultat contrôlé puis importé par le circuit unique de l'Asset Vault, dans la même transaction que la fin de tâche.
+- Remplace l'« agent local Windows » du cahier des charges : tout tourne dans le cloud, aucune commande n'est jamais reçue du navigateur.
+

@@ -1,8 +1,8 @@
 # PROJECT_STATUS
 
 **Mis à jour :** 14/12/2026
-**Phase actuelle :** 4.8 — lip sync et performance de personnage ✅ construite et testée, **en attente de validation**. 4.7 clôturée.
-**Prochaine étape :** ta validation de la 4.8. La 4.9 n'est PAS commencée. Aucun moteur réel activé ; le budget de 15 € pour un premier vrai plan reste réservé à ton autorisation explicite.
+**Phase actuelle :** bloc 4.9 → 4.11 en cours (autorisé par Kuros le 14/12/2026). 4.9 — worker média ✅ construite et testée. 4.8 validée et clôturée.
+**Prochaine étape :** 4.10 graphe de production, puis 4.11 contrôle de cohérence. Aucun moteur réel activé ; le budget de 15 € reste réservé à ton autorisation explicite.
 
 **Avancement estimé :** MVP ≈ 63 % · produit complet ≈ 34 % (connecteurs image, vidéo, voix prêts mais jamais exécutés pour de vrai ; production d'épisode et montage à venir)
 
@@ -59,6 +59,10 @@
 | **Performance** : visage / corps / interprétation, paramètre vs artistique, interruptions, écoute, hors champ, voix off, contrôles de cohérence ; versions verrouillables | `lipsync.test.ts`, `performance.py` |
 | **Lip sync simulé** : `LipSyncProvider`, file avec baux, reprise après panne, idempotence, résultat inconnu, annulation, historique par la base ; aucun réseau | `lipsync.test.ts` (31), `performance.py` |
 | Éditeur de performance téléphone + Chrome PC (aperçu schématique honnête) | `performance.py` |
+| **Worker média** : FFmpeg réel en opérations fermées (contrôle, découpe, pose des répliques, assemblage, rendu final), aucun shell, injection impossible | `media.test.ts` (22), `media.py` |
+| Contrôle technique : décodage complet, format, dimensions, durée, audio, décalage audio / vidéo ; résultat refusé s'il échoue | `media.test.ts`, `media.py` |
+| **Critère 13** : assemblage FFmpeg · **Critère 14** : export vertical 1080 × 1920 (sur fichiers de test) | `media.test.ts`, `media.py` |
+| Limites mémoire / temps / taille, reprise après panne sans doublon, annulation, relance, originaux intacts (SHA-256) | `media.test.ts` |
 
 ## Migrations
 | Fichier | Contenu |
@@ -75,24 +79,25 @@
 | `0009_cancel_refunds` | issue des annulations + journal des remboursements (ajout seul) — ajouts uniquement |
 | `0010_voice_versions` | fiche vocale versionnée et protégée — ajouts uniquement |
 | `0011_shots_art_direction` | bible artistique, plans, temps de jeu, répliques, historique (7 tables) + `generation_requests.shot_id` — ajouts uniquement |
+| `0013_media_worker` | file du worker média + historique (2 tables) — ajouts uniquement |
 | `0012_lipsync_performance` | pistes labiales, performances, tâches de lip sync + historique (4 tables) ; 8 colonnes sur `dialogue_lines` avec valeurs neutres — ajouts uniquement |
 
-Vérifiées : base vide → 0012 ; bases en 0003, 0006 et 0011 remplies → 0012 (tests) ; copie de la production simulée → 0012 le 14/12/2026 (9 tables d'origine identiques octet pour octet, 2ᵉ exécution sans effet, production intacte, copie supprimée).
+Vérifiées : base vide → 0013 ; bases en 0003, 0006 et 0011 remplies → 0013 (tests) ; copie de la production simulée → 0013 le 14/12/2026 (9 tables d'origine identiques octet pour octet, 2ᵉ exécution sans effet, production intacte, copie supprimée).
 
 ## Tests (dernier passage : 14/12/2026)
-- Backend : **415 / 415** — dont `lipsync` 31 · `staging` 31 · `voice` 26 · `pixverse` 46 · `cancel-refunds` 12 · `real-providers` 56 · `generations` 43 · `isolation` 10 · `migration` 6
-- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` · `voice` · `storyboard` · `performance` — 13/13 ✅
+- Backend : **437 / 437** — dont `media` 22 · `lipsync` 31 · `staging` 31 · `voice` 26 · `pixverse` 46 · `cancel-refunds` 12 · `real-providers` 56 · `generations` 43 · `isolation` 10 · `migration` 6
+- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` · `voice` · `storyboard` · `performance` · `media` — 14/14 ✅
 - Sauvegarde / restauration : ✅ (voir RECOVERY.md)
 - **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle, `drama-credentials` dans son emballage systemd/sudo (testé en direct)
-- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.8 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
+- **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.9 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
 
 ## Restant
 - Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
 - Phase 2b : Asset Vault (tags, collections, favoris, nouvelles versions, métadonnées)
 - Export PDF du storyboard (le JSON est fait)
-- Feuille de route (`docs/ROADMAP_PRODUCTION.md`) : 4.9 worker média · 4.10 graphe de production · 4.11 contrôle de cohérence · puis 1er plan réel (budget ≤ 15 €, sur ton accord)
+- Feuille de route (`docs/ROADMAP_PRODUCTION.md`) : 4.10 worker média · 4.10 graphe de production · 4.11 contrôle de cohérence · puis 1er plan réel (budget ≤ 15 €, sur ton accord)
 - Vraies générations Cloudflare / Hugging Face / PixVerse / voix (critères 7, 8) à faire sur la VM avec ton accord
-- Phases 5 à 8 : worker média FFmpeg, production, Final Cut, stabilisation
+- Phases 6 à 8 : production automatisée, Final Cut (timeline), stabilisation
 - Avant mise en ligne : les 4 correctifs listés dans le dossier de préproduction (clés B2 dans backup.env, accès aux métadonnées Oracle, état « dernière sauvegarde », restauration de contrôle mensuelle)
 
 ## Limites connues
@@ -103,6 +108,7 @@ Vérifiées : base vide → 0012 ; bases en 0003, 0006 et 0011 remplies → 0012
 - Durée des répliques : estimée (14 caractères/s) tant qu'aucun audio n'est associé
 - Phonèmes : règles approximatives du français ; autres langues signalées, chiffres non convertis en lettres
 - Performance : aperçu schématique seulement ; aucune animation réelle ; aucun moteur de lip sync réel branché
+- Worker média : annulation d'un rendu effective à la fin du traitement ; images fixes non acceptées comme clips ; vitesse sur ARM à mesurer
 - Licence MuseTalk (poids) contradictoire, à trancher avant tout usage ; Wav2Lip exclu
 
 ## Incidents de l'environnement de développement (résolus)

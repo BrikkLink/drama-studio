@@ -95,3 +95,8 @@ Tests : `generations.test.ts` (moteur, arrêts simulés à 7 points), `restart.t
 - Banc e2e : `E2E_FAST_RETRY=1 bash tests/e2e/dev-stack.sh` règle `GENERATION_BACKOFF_MS=1500,3000` et `GENERATION_POLL_MS=500` (utilisé seulement par `performance`).
 - Aucun modèle, aucun réseau, aucun processus externe : le moteur de lip sync est simulé.
 
+## Phase 4.9 — worker média
+- FFmpeg et ffprobe requis (`apt install ffmpeg`), ainsi que `prlimit` (util-linux) et la police DejaVu Sans pour les sous-titres incrustés.
+- Tests : `apps/backend/test/media.test.ts` (22, vrai FFmpeg sur `test/fixtures/clip-a.mp4`, `clip-b.mp4`, `broken.mp4`, `corrupt.mp4`) ; `tests/e2e/media.py` (téléphone + PC).
+- Réglages : `MEDIA_TIMEOUT_SEC`, `MEDIA_MAX_MEMORY_MB`, `MEDIA_THREADS`.
+

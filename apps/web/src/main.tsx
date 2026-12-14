@@ -24,6 +24,7 @@ import { PromptPage } from "./pages/PromptPage";
 import { GenerationPage, ProductionPage } from "./pages/ProductionPage";
 import { ShotPage } from "./pages/ShotPage";
 import { PerformancePage } from "./pages/PerformancePage";
+import { MediaPage } from "./pages/MediaPage";
 import { StoryboardPage } from "./pages/StoryboardPage";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
@@ -59,6 +60,7 @@ function App() {
         <Route path="/shots/:id/performance" element={<PerformancePage />} />
         <Route path="/settings/providers" element={<ProvidersPage />} />
         <Route path="/prompts/:id" element={<PromptPage />} />
+        <Route path="/production/media" element={<MediaPage />} />
         <Route path="/production/:id" element={<GenerationPage />} />
         <Route path="*" element={<DashboardPage />} />
       </Route>

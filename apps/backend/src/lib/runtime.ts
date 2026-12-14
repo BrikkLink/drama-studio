@@ -10,6 +10,7 @@ import { AssetImporter } from "./asset-import.js";
 import { loadKeyring } from "./crypto.js";
 import { GenerationEngine, type EngineOptions } from "./engine.js";
 import { LipSyncEngine } from "./lipsync-engine.js";
+import { MediaEngine } from "./media-engine.js";
 import type { ProvidersContext } from "./providers.js";
 import { LocalStorage } from "./storage.js";
 
@@ -49,9 +50,20 @@ export function createLipSyncEngine(config: AppConfig, db: Database, rt: Runtime
   });
 }
 
+export function createMediaEngine(config: AppConfig, db: Database, rt: Runtime, log?: EngineOptions["log"]): MediaEngine {
+  return new MediaEngine({
+    db, storage: rt.storage, importer: rt.importer, workDir: path.join(config.STORAGE_DIR, "media-work"),
+    // Le bail couvre le délai FFmpeg + contrôles : une tâche ne peut pas être reprise pendant qu'elle tourne encore.
+    leaseMs: config.MEDIA_TIMEOUT_SEC * 1000 * 3 + 60_000, backoffMs: config.GENERATION_BACKOFF_MS,
+    limits: { timeoutMs: config.MEDIA_TIMEOUT_SEC * 1000, maxMemoryMb: config.MEDIA_MAX_MEMORY_MB, threads: config.MEDIA_THREADS, maxOutputBytes: config.MAX_VIDEO_MB * 1024 * 1024 },
+    tickMs: config.GENERATION_TICK_MS, ...(log ? { log } : {}),
+  });
+}
+
 export function createEngine(config: AppConfig, db: Database, rt: Runtime, extra: Partial<EngineOptions> = {}): GenerationEngine {
   return new GenerationEngine({
     companions: [createLipSyncEngine(config, db, rt, extra.log)],
+    services: [createMediaEngine(config, db, rt, extra.log)],
     db, providers: rt.providers, storage: rt.storage, importer: rt.importer, downloadDir: rt.downloadDir,
     leaseMs: config.GENERATION_LEASE_MS, pollMs: config.GENERATION_POLL_MS, backoffMs: config.GENERATION_BACKOFF_MS,
     submitTimeoutMs: config.GENERATION_SUBMIT_TIMEOUT_MS, attemptTimeoutMs: config.GENERATION_ATTEMPT_TIMEOUT_MS,

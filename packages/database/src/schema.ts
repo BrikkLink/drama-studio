@@ -1327,3 +1327,66 @@ export const lipsyncJobEvents = pgTable("lipsync_job_events", {
   at: ts("at").notNull().defaultNow(),
 }, (t) => [index("lipsync_job_events_job_idx").on(t.jobId, t.at)]);
 
+
+// ============================================================================================================
+// Phase 4.9 — worker média (FFmpeg en opérations fermées)
+// ============================================================================================================
+
+export const mediaJobStatus = pgEnum("media_job_status", ["pending", "running", "completed", "failed", "canceled"]);
+
+/**
+ * Tâche du worker média : une opération de la liste fermée (`check`, `trim`, `mix_lines`, `assemble`,
+ * `render_final`), entrées = versions de l'Asset Vault du même compte (figées), sortie = NOUVELLE ressource.
+ * Mêmes garanties de file que les générations (bail, reprise, historique écrit par la base).
+ */
+export const mediaJobs = pgTable("media_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+  sceneId: uuid("scene_id").references(() => scenes.id, { onDelete: "restrict" }),
+  shotId: uuid("shot_id").references(() => shots.id, { onDelete: "restrict" }),
+  op: text("op").notNull(),
+  /** Opération validée, références remplacées par des versions précises (figées). */
+  spec: jsonb("spec").notNull(),
+  /** Versions de l'Asset Vault lues par la tâche (contrôle du propriétaire à l'exécution). */
+  inputVersionIds: jsonb("input_version_ids").notNull(),
+  idempotencyKey: text("idempotency_key").notNull(),
+  requestHash: char("request_hash", { length: 64 }).notNull(),
+  status: mediaJobStatus("status").notNull().default("pending"),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  maxAttempts: integer("max_attempts").notNull().default(2),
+  nextRunAt: ts("next_run_at").notNull().defaultNow(),
+  leaseOwner: text("lease_owner"),
+  leaseExpiresAt: ts("lease_expires_at"),
+  cancelRequestedAt: ts("cancel_requested_at"),
+  result: jsonb("result"),
+  outputAssetVersionId: uuid("output_asset_version_id").references(() => assetVersions.id, { onDelete: "restrict" }),
+  lastErrorCode: text("last_error_code"),
+  lastErrorMessage: text("last_error_message"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  startedAt: ts("started_at"),
+  finishedAt: ts("finished_at"),
+}, (t): PgTableExtraConfigValue[] => [
+  uniqueIndex("media_jobs_idem_uq").on(t.ownerId, t.idempotencyKey),
+  index("media_jobs_queue_idx").on(t.status, t.nextRunAt),
+  index("media_jobs_owner_idx").on(t.ownerId, t.createdAt),
+  index("media_jobs_shot_idx").on(t.shotId),
+  index("media_jobs_scene_idx").on(t.sceneId),
+  check("media_jobs_op", sql`${t.op} in ('check', 'trim', 'mix_lines', 'assemble', 'render_final')`),
+  check("media_jobs_finished", sql`(${t.status} in ('completed', 'failed', 'canceled')) = (${t.finishedAt} is not null)`),
+  check("media_jobs_output", sql`${t.outputAssetVersionId} is null or ${t.status} = 'completed'`),
+  check("media_jobs_attempts", sql`${t.attemptCount} between 0 and 10 and ${t.maxAttempts} between 1 and 10`),
+]);
+
+/** Historique des tâches média : écrit par la base à chaque changement d'état (ajout seul). */
+export const mediaJobEvents = pgTable("media_job_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  jobId: uuid("job_id").notNull().references(() => mediaJobs.id, { onDelete: "restrict" }),
+  fromStatus: mediaJobStatus("from_status"),
+  toStatus: mediaJobStatus("to_status").notNull(),
+  actor: text("actor").notNull(),
+  note: text("note"),
+  at: ts("at").notNull().defaultNow(),
+}, (t) => [index("media_job_events_job_idx").on(t.jobId, t.at)]);
+

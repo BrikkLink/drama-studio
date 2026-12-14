@@ -47,6 +47,12 @@ const schema = z.object({
   VOICE_RUNNERS: z.string().regex(/^((kokoro|piper)=\/[A-Za-z0-9._\/-]{1,300})?(,(kokoro|piper)=\/[A-Za-z0-9._\/-]{1,300})*$/).default(""),
   /** Délai maximal d'un moteur vocal local, puis arrêt forcé. Doit rester INFÉRIEUR au délai d'envoi du moteur de production. */
   VOICE_TIMEOUT_SEC: z.coerce.number().int().min(1).max(600).default(60),
+  // ---- worker média (phase 4.9) : FFmpeg en opérations fermées
+  /** Délai maximal d'une opération FFmpeg, puis arrêt forcé (le temps CPU est aussi plafonné). */
+  MEDIA_TIMEOUT_SEC: z.coerce.number().int().min(5).max(7200).default(900),
+  /** Mémoire virtuelle maximale d'un processus FFmpeg (prlimit). */
+  MEDIA_MAX_MEMORY_MB: z.coerce.number().int().min(256).max(65536).default(3072),
+  MEDIA_THREADS: z.coerce.number().int().min(1).max(16).default(2),
   // ---- moteur de génération (phase 4.3)
   GENERATION_WORKER: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
   GENERATION_LEASE_MS: z.coerce.number().int().min(200).default(120_000),

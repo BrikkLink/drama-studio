@@ -73,6 +73,8 @@ export interface EngineOptions {
    * chacune à chaque tour, mêmes baux, même arrêt propre.
    */
   companions?: Array<{ step(): Promise<boolean> }>;
+  /** Services à boucle PROPRE démarrés et arrêtés avec ce travailleur (ex. worker média : un long rendu ne bloque pas les générations). */
+  services?: Array<{ start(): void; stop(): Promise<void> }>;
   /** Tests uniquement : lève SimulatedCrash au point choisi (simule la mort du processus). */
   fault?: (point: FaultPoint, request: RequestRow) => void | Promise<void>;
   log?: { info: (o: object, m: string) => void; warn: (o: object, m: string) => void; error: (o: object, m: string) => void };
@@ -99,6 +101,7 @@ export class GenerationEngine {
   start() {
     if (this.running) return;
     this.running = true;
+    for (const s of this.o.services ?? []) s.start();
     void this.sweepDownloads().catch(() => undefined);
     this.loop = (async () => {
       while (this.running) {
@@ -120,7 +123,7 @@ export class GenerationEngine {
   async stop() {
     this.running = false;
     this.wake?.();
-    await this.loop;
+    await Promise.all([this.loop, ...(this.o.services ?? []).map((s) => s.stop())]);
   }
 
   /**

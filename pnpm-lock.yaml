@@ -20,6 +20,9 @@ importers:
       '@drama/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@drama/media-engine':
+        specifier: workspace:*
+        version: link:../../packages/media-engine
       '@drama/providers':
         specifier: workspace:*
         version: link:../../packages/providers
@@ -149,6 +152,19 @@ importers:
       drizzle-kit:
         specifier: 0.31.11
         version: 0.31.11
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
+  packages/media-engine:
+    dependencies:
+      '@drama/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.8
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

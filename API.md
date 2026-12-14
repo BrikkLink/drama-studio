@@ -229,3 +229,13 @@ Toutes les routes exigent une session ; toute ressource d'un autre compte répon
 
 `PATCH /api/beats/:id` et `POST /api/shots/:id/beats` acceptent en plus dans `line` : `rate`, `articulation`, `pauseBeforeMs`, `pauseAfterMs`, `syncOffsetMs`, `emotion`, `continuesFromBeatId`, `audio: { assetId, version? } | null` — refus `audio_unreadable`, `audio_too_long`, `continuation_not_found`, `continuation_same_shot`, `continuation_other_character`.
 
+## Phase 4.9 — worker média
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/api/media/capabilities` | version de FFmpeg, opérations, formats, limites |
+| POST | `/api/media-jobs` | `{ idempotencyKey, spec, projectId?, sceneId?, shotId? }` — `spec` = une opération de la liste fermée ; 400 `wrong_media_kind`, `shot_not_in_scene`, `wrong_project` ; 404 fichier / projet / plan d'un autre compte ; 409 `idempotency_conflict` ; rejouer la même clé → 200 `replay` |
+| GET | `/api/media-jobs?shotId=&sceneId=&limit=` | tâches du compte |
+| GET | `/api/media-jobs/:id` | tâche + historique |
+| POST | `/api/media-jobs/:id/cancel` | annulation (409 `job_finished`) |
+| POST | `/api/media-jobs/:id/retry` | relance d'une tâche échouée (409 `not_failed`, `too_many_attempts`) |
+

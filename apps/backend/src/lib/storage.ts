@@ -72,6 +72,11 @@ export class LocalStorage implements StorageDriver {
   }
 
   /** Empêche toute sortie du dossier de stockage. */
+  /** Chemin LOCAL en lecture seule d'un fichier stocké (lu par FFmpeg, jamais écrit). */
+  pathOf(key: string) {
+    return this.resolve(key);
+  }
+
   private resolve(key: string) {
     if (!/^blobs\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9]{64}$/.test(key)) throw new Error("clé de stockage invalide");
     return path.join(this.root, key);

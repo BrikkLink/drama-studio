@@ -25,6 +25,7 @@ export function ProductionPage() {
   return (
     <>
       <PageHeader title="Production Room" subtitle="Les générations lancées, leur état et leur coût." />
+      <Link to="/production/media" className="btn-ghost mb-4 min-h-12 w-full sm:w-auto">Worker média : contrôler, découper, poser les voix, assembler, exporter</Link>
       <div className="mb-3">
         <label className="label" htmlFor="gen-filter">Filtrer par état</label>
         <select id="gen-filter" className="input" value={status} onChange={(e) => setStatus(e.target.value as GenerationStatus | "")}>

@@ -32,6 +32,7 @@ const SELF_SCOPED = new Set([
   // Phase 4.8 : catalogue des moteurs (aucune donnée de compte) ; liste et création de tâches limitées au compte
   // (les identifiants glissés dans le corps sont attaqués dans bodyAttacks).
   "GET /api/lipsync/engines", "GET /api/lipsync-jobs", "POST /api/lipsync-jobs",
+  "GET /api/media/capabilities", "GET /api/media-jobs", "POST /api/media-jobs",
 ]);
 
 /** Une attaque par route protégée : clé = « MÉTHODE motif-de-route ». */
@@ -187,6 +188,9 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "GET /api/lipsync-jobs/:id": { url: `/api/lipsync-jobs/${a.lipJob}` },
     "POST /api/lipsync-jobs/:id/cancel": { url: `/api/lipsync-jobs/${a.lipJob}/cancel` },
     "POST /api/lipsync-jobs/:id/resolve-unknown": { url: `/api/lipsync-jobs/${a.lipJob}/resolve-unknown`, body: { decision: "not_executed" } },
+    "GET /api/media-jobs/:id": { url: `/api/media-jobs/${a.mediaJob}` },
+    "POST /api/media-jobs/:id/cancel": { url: `/api/media-jobs/${a.mediaJob}/cancel` },
+    "POST /api/media-jobs/:id/retry": { url: `/api/media-jobs/${a.mediaJob}/retry` },
   };
 }
 
@@ -264,6 +268,11 @@ function bodyAttacks(): Array<{ name: string; method: string; url: string; body:
     { name: "aperçu avec le plan de A", method: "POST", url: `/api/prompts/${b.prompt}/preview`, body: { shotId: a.shot } },
     { name: "tâche de lip sync sur la piste de A", method: "POST", url: "/api/lipsync-jobs", body: { trackId: a.track, engine: "simulated-lipsync", idempotencyKey: "attaque-lip-01" } },
     { name: "tâches de lip sync du plan de A", method: "GET", url: `/api/lipsync-jobs?shotId=${a.shot}`, body: undefined },
+    { name: "tâche média sur la vidéo de A", method: "POST", url: "/api/media-jobs", body: { idempotencyKey: "attaque-media-01", spec: { op: "check", source: { assetId: a.video } } } },
+    { name: "réplique de A posée sur ma vidéo", method: "POST", url: "/api/media-jobs", body: { idempotencyKey: "attaque-media-02", spec: { op: "mix_lines", video: { assetId: b.video }, lines: [{ audio: { assetId: a.audio } }] } } },
+    { name: "tâche média rattachée au plan de A", method: "POST", url: "/api/media-jobs", body: { idempotencyKey: "attaque-media-03", shotId: a.shot, spec: { op: "check", source: { assetId: b.video } } } },
+    { name: "tâche média rattachée au projet de A", method: "POST", url: "/api/media-jobs", body: { idempotencyKey: "attaque-media-04", projectId: a.project, spec: { op: "check", source: { assetId: b.video } } } },
+    { name: "tâches média de la scène de A", method: "GET", url: `/api/media-jobs?sceneId=${a.scene}`, body: undefined },
     { name: "audio de A sur sa propre réplique", method: "PATCH", url: `/api/beats/${b.beat}`, body: { line: { audio: { assetId: a.audio } } } },
     { name: "sa réplique continue une réplique de A", method: "PATCH", url: `/api/beats/${b.beat}`, body: { line: { continuesFromBeatId: a.beat } } },
     { name: "direction de jeu pour le personnage de A", method: "POST", url: `/api/shots/${b.shot}/performances`, body: { directions: { characters: { [a.character]: { posture: "x" } } } } },
@@ -292,6 +301,7 @@ async function snapshotA() {
     shotRevisions: await get(`/api/shots/${a.shot}/revisions`),
     performance: await get(`/api/shots/${a.shot}/performance`),
     lipJob: await get(`/api/lipsync-jobs/${a.lipJob}`),
+    mediaJob: await get(`/api/media-jobs/${a.mediaJob}`),
   });
 }
 
@@ -357,6 +367,9 @@ beforeAll(async () => {
     store.track2 = (await call(cookie, "POST", `/api/beats/${store.beat}/lipsync-tracks`)).json().track.id;
     store.performance = (await call(cookie, "POST", `/api/shots/${store.shot}/performances`, {})).json().performance.id;
     store.lipJob = (await call(cookie, "POST", "/api/lipsync-jobs", { trackId: store.track, engine: "simulated-lipsync", idempotencyKey: `lip-${who}-000001` })).json().job.id;
+    // Phase 4.9 : une vidéo et une tâche média.
+    store.video = await upload(env.app, cookie, "clip-b.mp4");
+    store.mediaJob = (await call(cookie, "POST", "/api/media-jobs", { idempotencyKey: `media-${who}-000001`, spec: { op: "check", source: { assetId: store.video } } })).json().job.id;
   }
   // Passkey de A, insérée directement (la création réelle exige un authentificateur, testée en E2E).
   a.passkey = "cGFzc2tleS1kZS1h";
@@ -441,7 +454,7 @@ describe("le compte B ne peut rien faire sur les ressources du compte A", () => 
     }
     expect((await call(B, "GET", "/api/assets?kind=audio")).body).not.toContain(a.audio);
     const dash = (await call(B, "GET", "/api/dashboard")).json();
-    expect(dash).toMatchObject({ projects: 1, characters: 1, episodes: 1, assets: 2, environments: 1, scenes: 1 });
+    expect(dash).toMatchObject({ projects: 1, characters: 1, episodes: 1, assets: 3, environments: 1, scenes: 1 });
     expect(JSON.stringify(dash.recentActivity)).not.toContain(a.character);
     expect((await call(B, "GET", "/api/auth/passkeys")).json().items).toEqual([]);
     const providersB = (await call(B, "GET", "/api/providers")).body;

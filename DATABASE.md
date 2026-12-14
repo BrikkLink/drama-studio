@@ -173,6 +173,13 @@ Vérifiée : base vide → 0011 ; bases en 0003 et 0006 remplies → 0011 ; copi
 
 Vérifiée : base vide → 0012 ; base en 0011 remplie (plan, temps de jeu, réplique) → 0012 : données identiques, nouvelles colonnes à leurs valeurs neutres ; copie de la production simulée → 0012 (identique, 2ᵉ exécution sans effet) ; `drizzle-kit generate` : aucune différence.
 
+## Phase 4.9 (migration 0013)
+- Type `media_job_status` (pending, running, completed, failed, canceled).
+- `media_jobs` : propriétaire, projet / scène / plan facultatifs, opération (CHECK liste fermée), spécification figée, versions d'entrée, clé d'idempotence (unique par compte), empreinte, statut, tentatives, bail, annulation, résultat (rapport de contrôle), version produite (→ `asset_versions`, seulement si terminée). Déclencheurs : transitions autorisées + historique ; tâche terminée ou annulée figée ; entrées immuables ; jamais supprimée ; TRUNCATE refusé.
+- `media_job_events` : ajout seul.
+
+Vérifiée : base vide → 0013 ; copie de la production simulée → 0013 (identique, rejeu sans effet) ; `drizzle-kit generate` : aucune différence.
+
 ## Tables prévues (phases suivantes)
 asset_tags, collections, collection_items, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 
