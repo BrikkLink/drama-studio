@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.20.0 — 15/12/2026 — Premier vrai fournisseur en service
+- **Première génération réelle réussie** (Cloudflare, FLUX.1 schnell, 15/12/2026 17:30) : test d'acceptation n° 7 validé sur la VM.
+- **Nouveau modèle Cloudflare : Lucid Origin (Leonardo)**, formats 9:16 (576×1024, par défaut), 16:9, 1:1, 4:5 — indispensable pour une image clé de vidéo verticale. Estimation : tarif publié par tuile + 25 étapes supposées (hypothèse affichée).
+- FLUX.1 schnell refuse désormais un format non carré **avant envoi** (il l'ignorait en silence) ; type d'image reconnu à ses premiers octets (JPEG ou PNG).
+- **PixVerse : 200 crédits = 1 $** (page tarifs relevée le 15/12/2026 ; 225 auparavant). Estimations et coûts annoncés recalculés ; tests mis à jour.
+
 ## 0.19.0 — 15/12/2026 — Design system v2 « Dark Cinematic Glass »
 - Fond vivant (halos braise / indigo / champagne qui dérivent, grain, vignette) ; vrai verre sur toutes les cartes (flou + saturation) avec bordure lumineuse en dégradé.
 - Titres en Instrument Serif (italique dégradé), interface en Geist ; tailles et interlignages plus affirmés.

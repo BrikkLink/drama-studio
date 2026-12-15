@@ -101,9 +101,9 @@ describe("contrat PixVerse (faux serveur local)", () => {
     expect(new Set(t).size).toBe(t.length);
     expect(pv.tasks.size).toBe(0);
   });
-  it("texte → vidéo : corps conforme (modèle, durée, qualité, format) ; coût annoncé = crédits ÷ 225", async () => {
+  it("texte → vidéo : corps conforme (modèle, durée, qualité, format) ; coût annoncé = crédits ÷ 200", async () => {
     const r = await p().submit(CRED, vin("une rue la nuit", { duration_sec: 5, resolution: "720p", aspect_ratio: "9:16" }), "k");
-    expect(r).toMatchObject({ state: "queued", cost: { currency: "USD", amount: 0.2 } }); // 9 cr/s × 5 s = 45 cr
+    expect(r).toMatchObject({ state: "queued", cost: { currency: "USD", amount: 0.225 } }); // 9 cr/s × 5 s = 45 cr ÷ 200
     expect(pv.requests.at(-1)).toMatchObject({ method: "POST", path: "/openapi/v2/video/text/generate",
       body: { model: "v6", prompt: "une rue la nuit", duration: 5, quality: "720p", aspect_ratio: "9:16" } });
   });
@@ -122,12 +122,12 @@ describe("contrat PixVerse (faux serveur local)", () => {
     await p().submit(CRED, vin("sans image", { video_mode: "text", aspect_ratio: "16:9" }, [{ mime: "image/png", bytes: Uint8Array.from(img) }]), "k");
     expect(pv.uploads.length).toBe(n2);
   });
-  it("estimation : tarif V6 publié (crédits/s × durée ÷ 225), selon la résolution", () => {
+  it("estimation : tarif V6 publié (crédits/s × durée ÷ 200), selon la résolution", () => {
     const e = (res: string, d: number) => p().estimate(vin("x", { resolution: res, duration_sec: d }))!.amount;
-    expect(e("360p", 5)).toBe(0.1111111);
-    expect(e("540p", 10)).toBe(0.3111111);
-    expect(e("720p", 5)).toBe(0.2);
-    expect(e("1080p", 15)).toBe(1.2);
+    expect(e("360p", 5)).toBe(0.125);
+    expect(e("540p", 10)).toBe(0.35);
+    expect(e("720p", 5)).toBe(0.225);
+    expect(e("1080p", 15)).toBe(1.35);
     expect(p().estimate(vin("x", { duration_sec: 20 }))).toBeNull();
   });
   it("options hors limites documentées : refus AVANT tout envoi", async () => {
@@ -204,7 +204,7 @@ describe("PixVerse + moteur : tâches longues, formats, Asset Vault, coûts, rep
 
   it("estimation selon les options choisies ; options refusées si hors de ce que déclare le modèle", async () => {
     const est = async (video: Record<string, unknown>) => call(A, "POST", "/api/generations/estimate", { templateId: ids.tpl, model: MODEL, characterId: ids.char, inputs: { s: "x" }, video });
-    expect((await est({ duration_sec: 15, resolution: "1080p", aspect_ratio: "16:9" })).json().estimate).toMatchObject({ amount: 1.2, currency: "USD", unit: "second", quantity: 15 });
+    expect((await est({ duration_sec: 15, resolution: "1080p", aspect_ratio: "16:9" })).json().estimate).toMatchObject({ amount: 1.35, currency: "USD", unit: "second", quantity: 15 });
     expect((await est({ duration_sec: 20 })).json()).toMatchObject({ error: "video_duration" });
     expect((await est({ aspect_ratio: "5:4" })).json()).toMatchObject({ error: "video_aspect" });
     expect((await est({ resolution: "4k" })).statusCode).toBe(400);
@@ -216,15 +216,15 @@ describe("PixVerse + moteur : tâches longues, formats, Asset Vault, coûts, rep
 
   it("VERTICAL 9:16, 720p, 5 s, tâche longue (6 interrogations) → MP4 9:16 de 5 s dans l'Asset Vault ; coût RÉEL annoncé par PixVerse", async () => {
     const id = await launch("#polls:6 marché vertical", { duration_sec: 5, resolution: "720p", aspect_ratio: "9:16" });
-    expect((await call(A, "GET", `/api/generations/${id}`)).json().generation).toMatchObject({ simulated: false, estimated: { amount: 0.2, currency: "USD", nature: "real" } });
+    expect((await call(A, "GET", `/api/generations/${id}`)).json().generation).toMatchObject({ simulated: false, estimated: { amount: 0.225, currency: "USD", nature: "real" } });
     const r = await settle(id);
     expect(r).toMatchObject({ status: "succeeded", attempt_count: 1 });
     const v = await resultVersion(id);
     expect(v).toMatchObject({ format: "mp4", mime_type: "video/mp4", validation_status: "draft", source_provider: "pixverse/v6", duration_ms: 5000 });
     expect(v.width / v.height).toBeCloseTo(9 / 16, 1);
     expect(await costs(id)).toEqual([
-      { type: "estimated", nature: "real", amount: 0.2, currency: "USD", source: "published" },
-      { type: "actual", nature: "real", amount: 0.2, currency: "USD", source: "reported" },
+      { type: "estimated", nature: "real", amount: 0.225, currency: "USD", source: "published" },
+      { type: "actual", nature: "real", amount: 0.225, currency: "USD", source: "reported" },
     ]);
     expect(pv.executions.get(P("#polls:6 marché vertical"))).toBe(1);
     const events = (await env.pool.query("select to_status from generation_events where request_id = $1 order by created_at", [id])).rows.map((e) => e.to_status);
@@ -237,7 +237,7 @@ describe("PixVerse + moteur : tâches longues, formats, Asset Vault, coûts, rep
     const vh = await resultVersion(h);
     expect(vh.width / vh.height).toBeCloseTo(16 / 9, 1);
     expect(vh.duration_ms).toBe(3000);
-    expect((await costs(h)).at(-1)).toMatchObject({ amount: 0.24, source: "reported" }); // 18 cr/s × 3 s = 54 cr
+    expect((await costs(h)).at(-1)).toMatchObject({ amount: 0.27, source: "reported" }); // 18 cr/s × 3 s = 54 cr ÷ 200
     const c = await launch("plan carré", { duration_sec: 1, resolution: "360p", aspect_ratio: "1:1" });
     expect((await settle(c)).status).toBe("succeeded");
     expect((await resultVersion(c)).width).toBe((await resultVersion(c)).height);
@@ -299,8 +299,8 @@ describe("PixVerse + moteur : tâches longues, formats, Asset Vault, coûts, rep
   it("refus de modération (7) : échec définitif ; le débit annoncé RESTE compté, remboursement « inconnu » (jamais déduit) ; aucun asset", async () => {
     const id = await launch("#moderation refus", { duration_sec: 1, video_mode: "text" });
     expect(await settle(id)).toMatchObject({ status: "failed", last_error_code: "content_refused", attempt_count: 1 });
-    // 9 crédits (720p × 1 s) annoncés à la création = 0,04 $ débités.
-    expect((await costs(id)).filter((c) => c.type === "actual")).toEqual([{ type: "actual", nature: "real", amount: 0.04, currency: "USD", source: "reported" }]);
+    // 9 crédits (720p × 1 s) annoncés à la création = 0,045 $ débités.
+    expect((await costs(id)).filter((c) => c.type === "actual")).toEqual([{ type: "actual", nature: "real", amount: 0.045, currency: "USD", source: "reported" }]);
     expect(await refunds(id)).toEqual([{ status: "unknown", amount: null, source: "provider_policy", currency: "USD" }]);
     expect((await env.pool.query("select count(*)::int as n from generation_results where request_id = $1", [id])).rows[0].n).toBe(0);
   });
@@ -309,7 +309,7 @@ describe("PixVerse + moteur : tâches longues, formats, Asset Vault, coûts, rep
     const id = await launch("#fail8 echec", { duration_sec: 1, video_mode: "text" });
     expect(await settle(id)).toMatchObject({ status: "failed", last_error_code: "provider_5xx", attempt_count: 3 });
     expect(pv.executions.get(P("#fail8 echec"))).toBe(3);
-    expect((await costs(id)).filter((c) => c.type === "actual").map((c) => [c.source, c.amount])).toEqual([["reported", 0.04], ["reported", 0.04], ["reported", 0.04]]);
+    expect((await costs(id)).filter((c) => c.type === "actual").map((c) => [c.source, c.amount])).toEqual([["reported", 0.045], ["reported", 0.045], ["reported", 0.045]]);
     expect((await refunds(id)).map((f) => f.status)).toEqual(["unknown", "unknown", "unknown"]);
     // Résumé : rien n'est déduit tant que les remboursements ne sont pas confirmés.
     const sum = (await call(A, "GET", "/api/costs/summary")).json().items.find((x: { nature: string; currency: string }) => x.nature === "real" && x.currency === "USD");
@@ -490,7 +490,7 @@ describe("annulation chez un fournisseur SANS annulation (PixVerse) : états pr�
     const done = await until(id, (r) => r.cancel_state !== "watching");
     expect(done).toMatchObject({ status: "cancelled", cancel_state: "completed_after_cancel", watch_until: null });
     expect(pv.executions.get(P("#polls:5 fini malgré tout"))).toBe(1);
-    expect((await costs(id)).filter((x) => x.type === "actual").map((x) => [x.source, x.amount])).toEqual([["reported", 0.04]]);
+    expect((await costs(id)).filter((x) => x.type === "actual").map((x) => [x.source, x.amount])).toEqual([["reported", 0.045]]);
     const a = (await env.pool.query("select a.validation_status, a.generation_params from generation_results g join assets a on a.id = g.asset_id where g.request_id = $1", [id])).rows[0];
     expect(a.validation_status).toBe("draft");
     expect(a.generation_params.completedAfterCancel).toBe(true);

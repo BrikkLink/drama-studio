@@ -12,7 +12,7 @@
  *  - GET /openapi/v2/video/result/{video_id} : status 1 terminé (Resp.url), 5 en cours (interroger toutes les 3–5 s),
  *    7 refus de modération, 8 échec ; ErrCode ≠ 0 = erreur même en HTTP 200
  *  - GET /openapi/v2/account/balance : lecture seule, ne crée aucune tâche (vérification de la clé)
- *  - tarifs V6 (son coupé) : 5 / 7 / 9 / 18 crédits par seconde en 360p / 540p / 720p / 1080p ; 225 crédits = 1 $
+ *  - tarifs V6 (son coupé) : 5 / 7 / 9 / 18 crédits par seconde en 360p / 540p / 720p / 1080p ; 200 crédits = 1 $ (relevé le 15/12/2026, 225 auparavant)
  *
  * Revérifié le 14/12/2026 (phase 4.5 bis) :
  *  - CONTRADICTION dans la doc officielle : la page « Quick Start » dit que l'Ai-trace-id n'est PAS une clé d'idempotence
@@ -37,7 +37,7 @@ const DOCS = "https://docs.platform.pixverse.ai";
 const CHECKED = "2026-12-14";
 const MODEL = "v6";
 const CREDITS_PER_SEC: Record<VideoResolution, number> = { "360p": 5, "540p": 7, "720p": 9, "1080p": 18 };
-const CREDITS_PER_USD = 225;
+const CREDITS_PER_USD = 200; // page « PixVerse API Pricing », relevée le 15/12/2026 (225 jusqu'au 14/12)
 /** Hôtes autorisés pour TÉLÉCHARGER un résultat (l'URL vient d'une réponse : jamais un hôte arbitraire). */
 const MEDIA_HOST_SUFFIXES = [".pixverse.ai"];
 const MAX_TEXT_PROMPT = 5000;
@@ -164,7 +164,7 @@ export function createPixverseProvider(deps: HttpDeps & { minPollIntervalSec?: n
           { fact: "Image → vidéo : envoi POST /openapi/v2/image/upload (JPEG/PNG/WebP < 20 Mo, ≤ 10 000 px) puis POST /openapi/v2/video/img/generate avec img_id ; prompt ≤ 2048 ; V6 : 1–15 s", source: `${DOCS}/image-to-video-and-video-templates-13016633e0`, checkedAt: CHECKED },
           { fact: "Suivi : GET /openapi/v2/video/result/{video_id}, statut 1 terminé, 5 en cours (toutes les 3–5 s), 7 modération, 8 échec ; ErrCode ≠ 0 = erreur même en HTTP 200", source: `${DOCS}/query-task-status-43051212e0`, checkedAt: CHECKED },
           { fact: "Codes d'erreur (10001–10005 clé, 500044 simultanéité, 500090 solde insuffisant, 500052/500054/500063 modération, 712008 trop rapide…)", source: `${DOCS}/error-codes-2394992m0`, checkedAt: CHECKED },
-          { fact: "V6 son coupé : 5 / 7 / 9 / 18 crédits par seconde (360p / 540p / 720p / 1080p) ; 225 crédits = 1 $ ; Resp.credits à la création, le relevé du compte fait foi", source: `${DOCS}/pixverse-api-pricing-2394995m0`, checkedAt: CHECKED },
+          { fact: "V6 son coupé : 5 / 7 / 9 / 18 crédits par seconde (360p / 540p / 720p / 1080p) ; 200 crédits = 1 $ (relevé le 15/12/2026) ; Resp.credits à la création, le relevé du compte fait foi", source: `${DOCS}/pixverse-api-pricing-2394995m0`, checkedAt: CHECKED },
           { fact: "Solde : GET /openapi/v2/account/balance, lecture seule, ne crée aucune tâche", source: `${DOCS}/get-account-balance-13778057e0`, checkedAt: CHECKED },
         ],
         assumptions: [

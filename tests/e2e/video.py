@@ -98,7 +98,7 @@ with sync_playwright() as p:
     page.get_by_label("Durée").select_option("5")
     page.get_by_label("Résolution").select_option("720p")
     panel = launch_and_wait()
-    expect(panel).to_contain_text("0,2")  # 9 crédits/s × 5 s ÷ 225 = 0,20 $
+    expect(panel).to_contain_text("0,225")  # 9 crédits/s × 5 s ÷ 200 = 0,225 $
     shot(page, "video-2-options")
     panel.get_by_role("button", name="Confirmer").click()
     page.wait_for_url(f"{BASE}/production/**")
@@ -115,7 +115,7 @@ with sync_playwright() as p:
     page.get_by_label("Format").select_option("16:9")
     page.get_by_label("Durée").select_option("3")
     page.get_by_label("Résolution").select_option("1080p")
-    expect(panel).to_contain_text("0,24")  # 18 × 3 ÷ 225
+    expect(panel).to_contain_text("0,27")  # 18 × 3 ÷ 200
     panel.get_by_role("button", name="Confirmer").click()
     page.wait_for_url(f"{BASE}/production/**")
     expect(page.get_by_test_id("generation-status")).to_have_text("Terminé", timeout=30000)
@@ -166,10 +166,10 @@ with sync_playwright() as p:
     expect(page.get_by_test_id("generation-status")).to_have_text("Échoué", timeout=30000)
     row = page.get_by_test_id("refund-row")
     expect(row.get_by_test_id("refund-status")).to_contain_text("Remboursement inconnu")
-    expect(row).to_contain_text("Coût net 0,04")
+    expect(row).to_contain_text("Coût net 0,045")
     shot(page, "video-8-remboursement-inconnu")
     row.get_by_role("button", name="Remboursement constaté…").click()
-    row.get_by_label("Montant remboursé").fill("0,04")
+    row.get_by_label("Montant remboursé").fill("0,045")
     row.get_by_role("button", name="Enregistrer").click()
     expect(row.get_by_test_id("refund-status")).to_contain_text("Remboursement confirmé")
     expect(row).to_contain_text("Coût net 0,00")

@@ -85,7 +85,8 @@ export function startFakeCloudflare(): Promise<FakeServer> {
       return okAuth ? json(res, 200, { success: true, result: [{ name: "@cf/black-forest-labs/flux-1-schnell" }], errors: [], messages: [] })
         : cfError(res, 401, 10000);
     }
-    if (req.method !== "POST" || url !== `/client/v4/accounts/${CF_ACCOUNT}/ai/run/@cf/black-forest-labs/flux-1-schnell`) return cfError(res, 404, 3042);
+    const lucid = url === `/client/v4/accounts/${CF_ACCOUNT}/ai/run/@cf/leonardo/lucid-origin`;
+    if (req.method !== "POST" || (!lucid && url !== `/client/v4/accounts/${CF_ACCOUNT}/ai/run/@cf/black-forest-labs/flux-1-schnell`)) return cfError(res, 404, 3042);
     if (!okAuth) return cfError(res, 401, 10000);
     const body = s.requests.at(-1)!.body as { prompt?: string; steps?: number };
     const p = body?.prompt ?? "";
@@ -114,7 +115,8 @@ export function startFakeCloudflare(): Promise<FakeServer> {
     }
     if (mark(p, "html")) { res.writeHead(200, { "content-type": "text/html" }); res.end("<html>maintenance</html>"); return; }
     const n = s.executions.get(p)!;
-    return json(res, 200, { success: true, result: { image: realImage(`${p}#${n}`, "jpg").toString("base64") }, errors: [], messages: [] });
+    // Lucid Origin renvoie ici du PNG : l'adaptateur doit reconnaître le type réel.
+    return json(res, 200, { success: true, result: { image: realImage(`${p}#${n}`, lucid ? "png" : "jpg").toString("base64") }, errors: [], messages: [] });
   });
 }
 

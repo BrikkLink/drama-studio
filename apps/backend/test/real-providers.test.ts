@@ -210,6 +210,23 @@ describe("contrat Cloudflare Workers AI (faux serveur local)", () => {
     expect(req).toMatchObject({ method: "POST", path: `/client/v4/accounts/${CF_ACCOUNT}/ai/run/@cf/black-forest-labs/flux-1-schnell`, auth: `Bearer ${CF_TOKEN_OK}`, body: { prompt: "un chat", steps: 6 } });
     expect(p().estimate(input("x", { steps: 6 }))).toEqual({ currency: "USD", amount: 0.0008448, unit: "image", quantity: 1 });
   });
+  it("Lucid Origin : format vertical demandé = largeur / hauteur envoyées ; PNG reconnu ; estimation par tuiles", async () => {
+    const r = await p().submit(CRED_CF, { modelId: "lucid-origin", prompt: "une serveuse", params: { aspect_ratio: "9:16" } }, "k");
+    expect(r.state).toBe("done");
+    expect((r as { files: Array<{ mime: string }> }).files[0]!.mime).toBe("image/png");
+    expect(cf.requests.at(-1)).toMatchObject({ path: `/client/v4/accounts/${CF_ACCOUNT}/ai/run/@cf/leonardo/lucid-origin`, body: { prompt: "une serveuse", width: 576, height: 1024 } });
+    // Sans format : vertical par défaut. 576×1024 = 2 × 2 tuiles → 4 × 0,007 + 25 × 0,000132.
+    expect(p().estimate({ modelId: "lucid-origin", prompt: "x", params: {} })).toEqual({ currency: "USD", amount: 0.0313, unit: "image", quantity: 1 });
+    const n = cf.requests.length;
+    expect(await p().submit(CRED_CF, { modelId: "lucid-origin", prompt: "x", params: { aspect_ratio: "21:9" } }, "k")).toMatchObject({ state: "failed", error: { code: "invalid_params", outcome: "not_executed" } });
+    expect(cf.requests.length).toBe(n);
+  });
+  it("FLUX.1 schnell : un format non carré est refusé avant envoi (jamais ignoré en silence)", async () => {
+    const n = cf.requests.length;
+    expect(await p().submit(CRED_CF, input("x", { aspect_ratio: "9:16" }), "k")).toMatchObject({ state: "failed", error: { code: "invalid_params", outcome: "not_executed" } });
+    expect(cf.requests.length).toBe(n);
+    expect((await p().submit(CRED_CF, input("carré", { aspect_ratio: "1:1" }), "k")).state).toBe("done");
+  });
   it("demande invalide refusée AVANT tout envoi (prompt trop long, étapes hors limites, autre modèle)", async () => {
     const n = cf.requests.length;
     for (const i of [input("x".repeat(2049)), input("ok", { steps: 9 }), { ...input("ok"), modelId: "autre" }]) {
