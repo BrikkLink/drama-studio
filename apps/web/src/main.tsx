@@ -27,6 +27,7 @@ const TimelinePage = lazy(() => import("./pages/FinalCutPage").then((m) => ({ de
 const SoundLabPage = lazy(() => import("./pages/SoundLabPage").then((m) => ({ default: m.SoundLabPage })));
 const StoryboardPage = lazy(() => import("./pages/StoryboardPage").then((m) => ({ default: m.StoryboardPage })));
 import { Layout } from "./components/Layout";
+import { Backdrop, useAmbience } from "./components/Ambience";
 import { useSession } from "./lib/session";
 import { SECTIONS } from "./lib/sections";
 import { AuthPage } from "./pages/AuthPage";
@@ -50,6 +51,7 @@ const PAGES: Record<string, React.ReactNode> = {
 };
 
 function App() {
+  useAmbience();
   const { data: user, isLoading, error } = useSession();
   if (isLoading) return <div className="flex min-h-dvh items-center justify-center text-muted">Chargement…</div>;
   if (error) return <div className="flex min-h-dvh items-center justify-center p-6 text-center text-red-300">Serveur injoignable. Réessaie dans un instant.</div>;
@@ -82,6 +84,7 @@ function App() {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
+    <Backdrop />
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <App />

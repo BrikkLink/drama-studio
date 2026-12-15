@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Plus, X } from "lucide-react";
 
 /** Panneau modal : tiroir du bas sur téléphone, fenêtre centrée sur ordinateur. */
@@ -10,7 +11,8 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
     document.body.style.overflow = "hidden";
     return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
   }, [onClose]);
-  return (
+  // Rendue à la racine : le flou (backdrop-filter) d'une carte parente enfermerait sinon la fenêtre dans la carte.
+  return createPortal(
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/65 backdrop-blur-sm md:items-center" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={title}
         className="glass max-h-[90dvh] w-full overflow-y-auto rounded-t-[2rem] border-b-0 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:max-w-2xl md:rounded-[2rem] md:border-b"
@@ -22,7 +24,8 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -102,16 +105,29 @@ export const formText = (f: FormData, k: string) => {
 };
 
 
-/** État vide : une invitation, pas un constat. Icône dans un halo ambre, titre, une phrase, action facultative. */
-export function Empty({ icon: Icon, title, text, action }: { icon: (p: { size?: number }) => ReactNode; title: string; text?: string; action?: ReactNode }) {
+/**
+ * État vide : une invitation, pas un constat. Illustration en cartes de verre en éventail (qui flottent),
+ * icône dans un halo, titre d'affiche, une phrase, action principale facultative.
+ */
+export function Empty({ icon: Icon, title, text, action }: { icon: (p: { size?: number; strokeWidth?: number }) => ReactNode; title: string; text?: string; action?: ReactNode }) {
   return (
-    <div className="card relative overflow-hidden px-6 py-10 text-center">
-      <div aria-hidden className="pointer-events-none absolute left-1/2 top-0 h-40 w-64 -translate-x-1/2 -translate-y-1/3 rounded-full opacity-50 blur-3xl"
-        style={{ background: "radial-gradient(circle, #e2632a 0%, transparent 70%)" }} />
-      <span className="relative mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl border border-line-2 bg-white/5 text-brand-2"><Icon size={26} /></span>
-      <p className="display relative text-xl font-semibold">{title}</p>
-      {text && <p className="relative mx-auto mt-1.5 max-w-sm text-sm text-muted">{text}</p>}
-      {action && <div className="relative mt-5 flex justify-center">{action}</div>}
+    <div className="card relative overflow-hidden px-6 pb-9 pt-10 text-center">
+      <div aria-hidden className="pointer-events-none absolute left-1/2 top-6 h-48 w-72 -translate-x-1/2 rounded-full opacity-70 blur-3xl"
+        style={{ background: "radial-gradient(circle, rgb(255 106 43 / 0.55), transparent 70%)" }} />
+      <div aria-hidden className="relative mx-auto mb-7 h-32 w-56 animate-float">
+        <span className="glass absolute left-2 top-5 h-24 w-20 -rotate-[14deg] rounded-2xl opacity-60" />
+        <span className="glass absolute right-2 top-5 h-24 w-20 rotate-[14deg] rounded-2xl opacity-60" />
+        <span className="glass absolute left-1/2 top-0 grid h-28 w-24 -translate-x-1/2 place-items-center rounded-[1.4rem]">
+          <svg className="absolute inset-0 h-full w-full" fill="none"><rect x="6" y="6" rx="16" style={{ width: "calc(100% - 12px)", height: "calc(100% - 12px)" }} stroke="rgb(255 160 96 / 0.55)" strokeWidth="1.2" strokeDasharray="5 7" className="animate-dash" /></svg>
+          <span className="relative z-10 grid h-12 w-12 place-items-center rounded-2xl text-white"
+            style={{ background: "linear-gradient(160deg,#ff9a5c,#ff6a2b 50%,#c93c12)", boxShadow: "var(--shadow-glow), inset 0 1px 0 rgb(255 255 255 / 0.4)" }}>
+            <Icon size={24} strokeWidth={1.8} />
+          </span>
+        </span>
+      </div>
+      <p className="display relative z-10 text-[2.1rem] leading-[1]">{title}</p>
+      {text && <p className="relative z-10 mx-auto mt-3 max-w-sm text-[15px] leading-relaxed text-cream/70">{text}</p>}
+      {action && <div className="relative z-10 mt-6 flex justify-center">{action}</div>}
     </div>
   );
 }

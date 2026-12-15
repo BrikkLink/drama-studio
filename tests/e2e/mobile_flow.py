@@ -86,8 +86,8 @@ with sync_playwright() as p:
     page.click("button:has-text(\"Entrer avec l'empreinte\")")
     expect(page.get_by_text("Salut Kuros")).to_be_visible()
     stats = page.get_by_test_id("stats")
-    expect(stats.locator(".card", has_text="Projets")).to_contain_text("1")
-    expect(stats.locator(".card", has_text="Ressources")).to_contain_text("3")
+    expect(stats.locator("[data-stat]", has_text="Projets")).to_contain_text("1")
+    expect(stats.locator("[data-stat]", has_text="Ressources")).to_contain_text("3")
 
     assert not errors, errors
     print("OK — parcours complet validé")

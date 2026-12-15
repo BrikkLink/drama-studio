@@ -74,7 +74,8 @@ export function CharactersPage() {
             </li>
           ))}
         </ul>
-      ) : (q ? <p className="card text-muted">Aucun résultat.</p> : <Empty icon={UserRound} title="Ta distribution commence ici" text="Crée ton premier personnage : identité, références, tenues et voix resteront les mêmes dans toutes tes séries." />)}
+      ) : (q ? <p className="card text-muted">Aucun résultat.</p> : <Empty icon={UserRound} title="Ta distribution commence ici" text="Crée ton premier personnage : son visage, ses tenues et sa voix resteront les mêmes dans toutes tes séries."
+          action={<button className="btn-primary px-6" onClick={() => setParams({ new: "1" })}><UserRound size={18} />Créer mon premier personnage</button>} />)}
 
       {creating && (
         <Sheet title="Nouveau personnage" onClose={() => setParams({})}>

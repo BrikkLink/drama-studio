@@ -177,8 +177,8 @@ with sync_playwright() as p:
     # tableau de bord
     page.goto(BASE + "/")
     stats = page.get_by_test_id("stats")
-    expect(stats.locator(".card", has_text="Décors")).to_contain_text("1")
-    expect(stats.locator(".card", has_text="Scènes")).to_contain_text("1")
+    expect(stats.locator("[data-stat]", has_text="Décors")).to_contain_text("1")
+    expect(stats.locator("[data-stat]", has_text="Scènes")).to_contain_text("1")
 
     # vue ordinateur
     page.set_viewport_size({"width": 1280, "height": 900})

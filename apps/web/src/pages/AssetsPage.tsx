@@ -124,10 +124,10 @@ export function AssetsPage() {
         <div className="grid grid-cols-3 gap-2">
           <button aria-pressed={fav} onClick={() => setFav(!fav)} className={`btn min-h-11 px-2 text-sm ${fav ? "bg-brand text-cream" : "border border-line"}`}><Star size={16} />Favoris</button>
           <select aria-label="Filtrer par tag" className="input min-h-11" value={tag} onChange={(e) => setTag(e.target.value)}>
-            <option value="">Tous les tags</option>{tags.data?.items.map((t) => <option key={t.tag} value={t.tag}>{t.tag} ({t.n})</option>)}
+            <option value="">Tags</option>{tags.data?.items.map((t) => <option key={t.tag} value={t.tag}>{t.tag} ({t.n})</option>)}
           </select>
           <select aria-label="Filtrer par collection" className="input min-h-11" value={col} onChange={(e) => setCol(e.target.value)}>
-            <option value="">Toutes les collections</option>{cols.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.n})</option>)}
+            <option value="">Collections</option>{cols.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.n})</option>)}
           </select>
         </div>
       </div>
@@ -148,7 +148,8 @@ export function AssetsPage() {
             </li>
           ))}
         </ul>
-      ) : (kind || q || fav || tag || col ? <p className="card text-muted">Aucun média pour ce filtre.</p> : <Empty icon={ImagePlus} title="Ton coffre à médias est vide" text="Importe tes images de référence, tes vidéos et tes sons : chaque version est gardée intacte." />)}
+      ) : (kind || q || fav || tag || col ? <p className="card text-muted">Aucun média pour ce filtre.</p> : <Empty icon={ImagePlus} title="Ton coffre est vide" text="Dépose ici tes images de référence, tes vidéos et tes sons. Chaque version est gardée intacte, pour toujours."
+          action={<button className="btn-primary px-6" onClick={() => input.current?.click()}><ImagePlus size={18} />Choisir des fichiers</button>} />)}
       {open && <AssetDetailSheet id={open} onClose={() => setOpen(null)} />}
     </>
   );

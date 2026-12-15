@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.0 — 15/12/2026 — Design system v2 « Dark Cinematic Glass »
+- Fond vivant (halos braise / indigo / champagne qui dérivent, grain, vignette) ; vrai verre sur toutes les cartes (flou + saturation) avec bordure lumineuse en dégradé.
+- Titres en Instrument Serif (italique dégradé), interface en Geist ; tailles et interlignages plus affirmés.
+- Tableau de bord v2 : affiche (salutation selon l'heure, date, série en cours), bloc « En production » en direct, actions rapides teintées, chiffres du studio en bloc léger, activité en frise.
+- Barre du bas : îlot de verre, indicateur qui glisse, bouton « Création rapide » central ; menus « Toutes les sections » et « Créer » en tuiles de verre.
+- Interactions : projecteur qui suit la souris, cartes qui se soulèvent, reflet sur les boutons, transitions de page floutées ; Lenis à la souris uniquement.
+- États vides illustrés avec action directe (Personnages, Asset Vault…).
+- **Corrigé** : une fenêtre ouverte dans une carte restait enfermée dedans et passait sous la barre du bas (fenêtres désormais rendues à la racine) ; un bouton en bas de page ne peut plus finir caché sous la barre ; lecteurs audio natifs en thème sombre ; filtres de l'Asset Vault raccourcis (« Tags », « Collections »).
+- **Changements signalés** : polices Fraunces et Inter remplacées ; deux tests navigateur repèrent les chiffres par `data-stat`.
+
 ## 0.18.0 — 15/12/2026 — Nouvelle identité visuelle « Dark Cinematic »
 - Système de design (`docs/DESIGN_SYSTEM.md`) : noir profond avec halos et grain, cartes en verre, ambre braise et ivoire doré, titres Fraunces, texte Inter (polices auto-hébergées).
 - **Tableau de bord refait** : affiche de la série en cours, actions rapides, « En production » avec point qui pulse, compteurs animés, vignettes des derniers médias, journal lisible (toutes les actions traduites).
