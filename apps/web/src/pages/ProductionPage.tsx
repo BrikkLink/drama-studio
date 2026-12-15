@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
-import { AlertTriangle, ArrowLeft, Ban, RotateCcw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Ban, Download, RotateCcw } from "lucide-react";
 import {
   CANCEL_STATE_LABELS, GENERATION_STATUSES, GENERATION_STATUS_LABELS, TERMINAL_STATUSES,
   type GenerationCostInfo, type GenerationDetail, type GenerationInfo, type GenerationStatus,
@@ -187,7 +187,10 @@ export function GenerationPage() {
                   {r.kind === "image" && <img src={src} alt={`Résultat ${r.position + 1}`} className="w-full" />}
                   {r.kind === "video" && <video src={src} controls playsInline className="w-full" />}
                   {r.kind === "audio" && <audio src={src} controls className="w-full" />}
-                  <Link to="/assets" className="block px-3 py-2 text-sm text-muted">Enregistré dans l'Asset Vault (à valider)</Link>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <Link to="/assets" className="text-sm text-muted">Enregistré dans l'Asset Vault (à valider)</Link>
+                    <a href={src} download className="btn-ghost min-h-11 shrink-0 px-4 text-sm"><Download size={17} />Télécharger</a>
+                  </div>
                 </div>
               );
             })}

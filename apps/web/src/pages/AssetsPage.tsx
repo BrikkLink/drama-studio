@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Empty } from "../components/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, Archive, Info, Music, Search, Star, Upload } from "lucide-react";
+import { ImagePlus, Archive, Download, Info, Music, Search, Star, Upload } from "lucide-react";
 import { ACCEPTED_EXTENSIONS, type MediaKind } from "@drama/shared";
 import { api, ApiError, uploadFile } from "../lib/api";
 import { PageHeader } from "../components/PageHeader";
@@ -136,7 +136,11 @@ export function AssetsPage() {
         <ul className="grid auto-rows-fr grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {data.items.map((a) => (
             <li key={a.id} className="card flex flex-col gap-2 p-2">
-              <Preview a={a} />
+              <div className="relative">
+                <Preview a={a} />
+                <a aria-label={`Télécharger ${a.name}`} href={`/api/assets/${a.id}/versions/${a.latestVersion}/file`} download
+                  className="glass absolute right-2 top-2 z-20 grid h-10 w-10 place-items-center rounded-xl text-cream"><Download size={18} /></a>
+              </div>
               <div className="flex items-center justify-between gap-1 px-1">
                 <span className="truncate text-sm font-medium" title={a.name}>{a.isFavorite && <Star size={14} className="mr-1 inline fill-brand-2 text-brand-2" />}{a.name}</span>
                 <button aria-label={`Détails de ${a.name}`} className="shrink-0 rounded-lg p-2 text-muted hover:text-cream" onClick={() => setOpen(a.id)}><Info size={18} /></button>
