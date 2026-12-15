@@ -176,7 +176,7 @@ with sync_playwright() as p:
 
     # tableau de bord
     page.goto(BASE + "/")
-    stats = page.locator("section").nth(1)
+    stats = page.get_by_test_id("stats")
     expect(stats.locator(".card", has_text="Décors")).to_contain_text("1")
     expect(stats.locator(".card", has_text="Scènes")).to_contain_text("1")
 

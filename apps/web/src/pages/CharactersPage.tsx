@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { Plus, Search, UserRound } from "lucide-react";
 import { api, errorMessage, fileUrl } from "../lib/api";
 import { PageHeader } from "../components/PageHeader";
-import { ErrorText, Sheet } from "../components/ui";
+import { Empty, ErrorText, Sheet } from "../components/ui";
 
 interface CharacterItem {
   id: string; name: string; nickname: string | null; projectCount: number;
@@ -57,13 +57,16 @@ export function CharactersPage() {
         <ul className="grid auto-rows-fr grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {data.items.map((c) => (
             <li key={c.id}>
-              <Link to={`/characters/${c.id}`} className="card flex h-full flex-col gap-2 p-2 hover:border-brand">
+              <Link to={`/characters/${c.id}`} className="group relative block aspect-[3/4] h-full overflow-hidden rounded-[var(--radius-card)] border border-line bg-ink transition hover:border-brand-2/40">
                 {c.portrait
-                  ? <img src={fileUrl(c.portrait.assetId, c.portrait.version)} alt={c.name} loading="lazy" className="aspect-[3/4] w-full rounded-xl bg-ink object-cover" />
-                  : <span className="flex aspect-[3/4] w-full items-center justify-center rounded-xl bg-ink"><UserRound size={48} className="text-muted" /></span>}
-                <span className="px-1">
-                  <span className="block truncate font-semibold">{c.name}</span>
-                  <span className="block truncate text-xs text-muted">
+                  ? <img src={fileUrl(c.portrait.assetId, c.portrait.version)} alt={c.name} loading="lazy" className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-105" />
+                  : <span aria-hidden className="absolute inset-0 grid place-items-center"
+                      style={{ background: `radial-gradient(120% 80% at 50% 0%, hsl(${(c.name.charCodeAt(0) * 37) % 360} 45% 30% / 0.55), transparent 70%), linear-gradient(180deg,#1a1513,#0b0a0c)` }}>
+                      <span className="display text-7xl font-semibold text-cream/80">{c.name.slice(0, 1).toUpperCase()}</span>
+                    </span>}
+                <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-3 pb-3 pt-12">
+                  <span className="display block truncate text-lg font-semibold">{c.name}</span>
+                  <span className="block truncate text-xs text-cream/70">
                     {c.nickname ? `« ${c.nickname} » · ` : ""}{c.projectCount} projet{c.projectCount > 1 ? "s" : ""}
                   </span>
                 </span>
@@ -71,7 +74,7 @@ export function CharactersPage() {
             </li>
           ))}
         </ul>
-      ) : <p className="card text-muted">{q ? "Aucun résultat." : "Aucun personnage. Crée le premier avec « Nouveau »."}</p>}
+      ) : (q ? <p className="card text-muted">Aucun résultat.</p> : <Empty icon={UserRound} title="Ta distribution commence ici" text="Crée ton premier personnage : identité, références, tenues et voix resteront les mêmes dans toutes tes séries." />)}
 
       {creating && (
         <Sheet title="Nouveau personnage" onClose={() => setParams({})}>

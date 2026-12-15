@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
+import { Empty } from "../components/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
-import { Archive, Plus } from "lucide-react";
+import { Clapperboard, Archive, Plus } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { PageHeader } from "../components/PageHeader";
 
@@ -81,7 +82,7 @@ export function ProjectsPage() {
             </li>
           ))}
         </ul>
-      ) : !open && <p className="card text-muted">Aucun projet. Crée le premier avec « Nouveau ».</p>}
+      ) : !open && <Empty icon={Clapperboard} title="Ta première série t'attend" text="Un projet regroupe tes saisons, épisodes, personnages et décors. Appuie sur « Nouveau » pour le lancer." />}
     </>
   );
 }

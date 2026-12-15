@@ -85,7 +85,7 @@ with sync_playwright() as p:
     shot(page, "6-connexion")
     page.click("button:has-text(\"Entrer avec l'empreinte\")")
     expect(page.get_by_text("Salut Kuros")).to_be_visible()
-    stats = page.locator("section").nth(1)
+    stats = page.get_by_test_id("stats")
     expect(stats.locator(".card", has_text="Projets")).to_contain_text("1")
     expect(stats.locator(".card", has_text="Ressources")).to_contain_text("3")
 

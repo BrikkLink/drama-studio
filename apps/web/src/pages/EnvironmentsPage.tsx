@@ -5,7 +5,7 @@ import { Map as MapIcon, Plus, Search } from "lucide-react";
 import { ENVIRONMENT_CATEGORIES, ENVIRONMENT_CATEGORY_LABELS } from "@drama/shared";
 import { api, errorMessage, fileUrl } from "../lib/api";
 import { PageHeader } from "../components/PageHeader";
-import { ErrorText, Sheet } from "../components/ui";
+import { Empty, ErrorText, Sheet } from "../components/ui";
 
 interface EnvItem {
   id: string; name: string; category: (typeof ENVIRONMENT_CATEGORIES)[number]; location: string | null;
@@ -72,7 +72,7 @@ export function EnvironmentsPage() {
             </li>
           ))}
         </ul>
-      ) : <p className="card text-muted">{q || category ? "Aucun résultat." : "Aucun décor. Crée le premier avec « Nouveau »."}</p>}
+      ) : (q || category ? <p className="card text-muted">Aucun résultat.</p> : <Empty icon={MapIcon} title="Construis ton premier décor" text="Café, rue, appartement : chaque lieu garde sa lumière, ses angles et ses variantes jour et nuit." />)}
 
       {params.get("new") === "1" && (
         <Sheet title="Nouveau décor" onClose={() => setParams({})}>

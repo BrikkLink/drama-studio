@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
+import { Empty } from "../components/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Info, Music, Search, Star, Upload } from "lucide-react";
+import { ImagePlus, Archive, Info, Music, Search, Star, Upload } from "lucide-react";
 import { ACCEPTED_EXTENSIONS, type MediaKind } from "@drama/shared";
 import { api, ApiError, uploadFile } from "../lib/api";
 import { PageHeader } from "../components/PageHeader";
@@ -147,7 +148,7 @@ export function AssetsPage() {
             </li>
           ))}
         </ul>
-      ) : <p className="card text-muted">Aucun média{kind || q || fav || tag || col ? " pour ce filtre" : ". Appuie sur « Importer »"}.</p>}
+      ) : (kind || q || fav || tag || col ? <p className="card text-muted">Aucun média pour ce filtre.</p> : <Empty icon={ImagePlus} title="Ton coffre à médias est vide" text="Importe tes images de référence, tes vidéos et tes sons : chaque version est gardée intacte." />)}
       {open && <AssetDetailSheet id={open} onClose={() => setOpen(null)} />}
     </>
   );

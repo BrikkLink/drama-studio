@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
-import { Archive, ArrowDown, ArrowLeft, ArrowUp, Camera, Image as ImageIcon, Map as MapIcon, Pencil, Plus, Users, X } from "lucide-react";
+import { Clapperboard, Archive, ArrowDown, ArrowLeft, ArrowUp, Camera, Image as ImageIcon, Map as MapIcon, Pencil, Plus, Users, X } from "lucide-react";
 import { api, errorMessage, fileUrl } from "../lib/api";
-import { Area, ErrorText, Field, Sheet, formText } from "../components/ui";
+import { Empty, Area, ErrorText, Field, Sheet, formText } from "../components/ui";
 import { EpisodeStoryboardTools, ScenePlans } from "../components/storyboard";
 
 interface SceneRef { id: string; label: string; note: string | null; characterReferenceId: string | null; environmentReferenceId: string | null; image: { assetId: string; version: number } | null }
@@ -70,7 +70,7 @@ export function EpisodePage() {
         <h2 className="text-lg font-semibold">Séquences et scènes</h2>
         <button className="btn-primary text-sm" onClick={() => setSheet({ type: "sequence" })}><Plus size={18} />Séquence</button>
       </div>
-      {data.sequences.length === 0 && <p className="card text-muted">Aucune séquence. Commence par en créer une.</p>}
+      {data.sequences.length === 0 && <Empty icon={Clapperboard} title="Écris la première séquence" text="Une séquence regroupe des scènes ; chaque scène se découpe ensuite en plans." />}
 
       <ol className="space-y-4">
         {data.sequences.map((seq, si) => (

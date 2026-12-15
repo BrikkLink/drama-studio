@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
-import { ArrowLeft, Plus, UserPlus, X } from "lucide-react";
+import { Clapperboard, ArrowLeft, Plus, UserPlus, X } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
-import { Area, ErrorText, Field, Sheet, formText } from "../components/ui";
+import { Empty, Area, ErrorText, Field, Sheet, formText } from "../components/ui";
 import { ArtDirectionPanel } from "../components/ArtDirectionPanel";
 import { CoherencePanel } from "../components/CoherencePanel";
 
@@ -71,7 +71,7 @@ export function ProjectPage() {
         <h2 className="text-lg font-semibold">Saisons et épisodes</h2>
         <button className="btn-primary text-sm" onClick={() => setSheet({ type: "season" })}><Plus size={18} />Saison</button>
       </div>
-      {data.seasons.length === 0 && <p className="card text-muted">Aucune saison. Crée la saison 1.</p>}
+      {data.seasons.length === 0 && <Empty icon={Clapperboard} title="Ouvre la saison 1" text="Chaque saison contient ses épisodes, avec leur distribution et leurs décors." />}
       <div className="space-y-4">
         {data.seasons.map((s) => (
           <section key={s.id} className="card space-y-3">

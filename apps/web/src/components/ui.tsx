@@ -11,12 +11,13 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
     return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/70 md:items-center" onClick={onClose}>
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/65 backdrop-blur-sm md:items-center" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={title}
-        className="max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl border-t border-line bg-ink p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:max-w-2xl md:rounded-3xl md:border"
+        className="glass max-h-[90dvh] w-full overflow-y-auto rounded-t-[2rem] border-b-0 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:max-w-2xl md:rounded-[2rem] md:border-b"
         onClick={(e) => e.stopPropagation()}>
+        <div className="mx-auto -mt-1 mb-3 h-1.5 w-12 rounded-full bg-white/15 md:hidden" />
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-lg font-bold">{title}</h2>
+          <h2 className="display text-xl font-semibold">{title}</h2>
           <button aria-label="Fermer" className="btn-ghost min-h-11 px-3" onClick={onClose}><X size={20} /></button>
         </div>
         {children}
@@ -99,3 +100,18 @@ export const formText = (f: FormData, k: string) => {
   const v = String(f.get(k) ?? "").trim();
   return v === "" ? null : v;
 };
+
+
+/** État vide : une invitation, pas un constat. Icône dans un halo ambre, titre, une phrase, action facultative. */
+export function Empty({ icon: Icon, title, text, action }: { icon: (p: { size?: number }) => ReactNode; title: string; text?: string; action?: ReactNode }) {
+  return (
+    <div className="card relative overflow-hidden px-6 py-10 text-center">
+      <div aria-hidden className="pointer-events-none absolute left-1/2 top-0 h-40 w-64 -translate-x-1/2 -translate-y-1/3 rounded-full opacity-50 blur-3xl"
+        style={{ background: "radial-gradient(circle, #e2632a 0%, transparent 70%)" }} />
+      <span className="relative mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl border border-line-2 bg-white/5 text-brand-2"><Icon size={26} /></span>
+      <p className="display relative text-xl font-semibold">{title}</p>
+      {text && <p className="relative mx-auto mt-1.5 max-w-sm text-sm text-muted">{text}</p>}
+      {action && <div className="relative mt-5 flex justify-center">{action}</div>}
+    </div>
+  );
+}

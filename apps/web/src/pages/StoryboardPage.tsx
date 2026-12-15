@@ -1,4 +1,5 @@
 /** Phase 4.7 — entrée « Storyboard » : accès direct aux épisodes de chaque série (plans, continuité, export). */
+import { Empty } from "../components/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { Clapperboard } from "lucide-react";
@@ -13,7 +14,7 @@ export function StoryboardPage() {
       <h1 className="mb-1 flex items-center gap-2 text-2xl font-bold"><Clapperboard size={26} />Storyboard</h1>
       <p className="mb-4 text-muted">Choisis un épisode : ses scènes, leurs plans, la continuité et l'export JSON. La bible artistique se règle sur la page de la série.</p>
       {isLoading && <p className="text-muted">Chargement…</p>}
-      {data?.items.length === 0 && <p className="card text-muted">Aucun projet. Crée d'abord une série dans Projets.</p>}
+      {data?.items.length === 0 && <Empty icon={Clapperboard} title="Pas encore de série" text="Crée d'abord une série dans Projets, puis découpe ses épisodes en séquences, scènes et plans." />}
       <div className="space-y-4">{data?.items.map((p) => <ProjectEpisodes key={p.id} id={p.id} />)}</div>
     </>
   );

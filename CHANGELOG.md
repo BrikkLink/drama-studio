@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.0 — 15/12/2026 — Nouvelle identité visuelle « Dark Cinematic »
+- Système de design (`docs/DESIGN_SYSTEM.md`) : noir profond avec halos et grain, cartes en verre, ambre braise et ivoire doré, titres Fraunces, texte Inter (polices auto-hébergées).
+- **Tableau de bord refait** : affiche de la série en cours, actions rapides, « En production » avec point qui pulse, compteurs animés, vignettes des derniers médias, journal lisible (toutes les actions traduites).
+- Barre du bas flottante en verre (téléphone), barre latérale en verre (PC), fenêtres en verre, transition à chaque changement d'écran.
+- Personnages en affiches (portrait plein cadre ou initiale colorée) ; états vides transformés en invitations.
+- **Corrigé** : trois cases périmées du tableau de bord (« Disponible en phase 6 / 4 », « Worker média non installé ») qui affichaient un faux état ; le coût réel en € est désormais affiché.
+- Animations coupées si le système demande moins de mouvement ; pas de Lenis ni de Framer Motion (choix expliqués dans la doc).
+- **Changements signalés** : deux tests navigateur repèrent les compteurs par `data-testid="stats"` au lieu de leur position ; aucune route ni donnée modifiée.
+
 ## 0.17.0 — 15/12/2026 — Phase 2b (Asset Vault) et finitions
 - **Asset Vault** : fiche détaillée d'un fichier (nom, description, catégorie, licence, favori) ; **tags** normalisés (minuscules, 20 max, accents acceptés) ; **collections** (créer, renommer, archiver, ajouter, retirer) ; **nouvelle version** d'un fichier (même type exigé ; contenu identique → rien ajouté ; les anciennes versions restent téléchargeables et intactes) ; filtres favoris, tag, collection.
 - **Épisodes** : titre et synopsis modifiables (`PATCH /api/episodes/:id`, le numéro ne change pas).
