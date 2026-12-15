@@ -191,6 +191,12 @@ Vérifiée : base vide → 0013 ; copie de la production simulée → 0013 (iden
 - `coherence_profiles` : projet (unique), compte, version (≥ 1, +1 à chaque enregistrement), seuils, versions de référence (Asset Vault), contrôle automatique.
 - `media_jobs_op` élargie : ajout de `analyze` (toutes les valeurs existantes restent valides).
 
+## Phase 7 (migration 0016)
+- `timelines` (compte, projet, production d'origine facultative, titre, révision ≥ 1, contenu JSON, archivage) ; jamais supprimée.
+- `timeline_revisions` (révision unique par timeline, titre, contenu) : ajout seul.
+- `timeline_exports` (révision, aperçu ou final, tâche média) : ajout seul.
+- `media_jobs_op` élargie : `render_timeline`, `clean_audio`.
+
 ## Tables prévues (phases suivantes)
 asset_tags, collections, collection_items, shot_assets, prompt_templates, generation_requests, generation_attempts, budgets, budget_overrides, production_jobs, production_tasks, task_dependencies, generation_results, timelines, timeline_clips, audio_tracks, exports, cost_records, media_workers, worker_permissions.
 
@@ -199,3 +205,8 @@ asset_tags, collections, collection_items, shot_assets, prompt_templates, genera
 pnpm --filter @drama/database generate   # nouvelle migration après modification du schéma
 pnpm --filter @drama/database build && node --env-file=.env packages/database/dist/migrate.js
 ```
+
+## Phase 2b (migration 0017)
+- `asset_tags` (fichier + tag, clé composée ; format du tag contrôlé par la base) : ajout seul.
+- `collections` (propriétaire, nom, archivage) et `collection_items` (collection + fichier, clé composée) : ajout seul.
+- Aucune table existante modifiée (vérifié sur copie isolée : tables d'origine identiques octet pour octet, rejeu sans effet).

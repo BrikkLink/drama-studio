@@ -7,7 +7,7 @@ import { z } from "zod";
 import {
   and, asc, characterProjects, characters, episodeCharacters, episodes, eq, inArray, isNull, projects, sceneCharacters, seasons,
 } from "@drama/database";
-import { episodeCharacterSchema, episodeCreateSchema, seasonCreateSchema } from "@drama/shared";
+import { episodeCharacterSchema, episodeCreateSchema, episodeUpdateSchema, seasonCreateSchema } from "@drama/shared";
 import type { AppContext } from "../app.js";
 import { currentUser, requireUser } from "../lib/auth.js";
 import { logActivity } from "../lib/activity.js";
@@ -95,6 +95,17 @@ export async function episodeRoutes(app: FastifyInstance, { db }: AppContext) {
       if (isUniqueViolation(e)) throw new HttpError(409, "duplicate_number", `L'épisode ${input.number} existe déjà dans cette saison`);
       throw e;
     }
+  });
+
+  /** Modifier le titre et le synopsis d'un épisode (le numéro ne change pas). */
+  app.patch("/api/episodes/:id", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const input = episodeUpdateSchema.parse(req.body);
+    await ownedEpisode(user.id, id);
+    const [e] = await db.update(episodes).set({ ...input, updatedAt: new Date() }).where(eq(episodes.id, id)).returning();
+    await logActivity(db, req, "episode.update", { entityType: "episode", entityId: id, meta: { fields: Object.keys(input) } });
+    return { episode: e };
   });
 
   app.post("/api/episodes/:id/archive", async (req) => {

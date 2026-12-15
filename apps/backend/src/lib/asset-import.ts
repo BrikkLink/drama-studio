@@ -6,7 +6,7 @@
  * Il n'existe aucun autre chemin d'écriture dans `assets` / `asset_versions` pour un fichier nouveau.
  */
 import type { Readable } from "node:stream";
-import { and, assetVersions, assets, eq, isNull, type Database } from "@drama/database";
+import { and, assetVersions, assets, eq, isNull, sql, type Database } from "@drama/database";
 import type { MediaKind } from "@drama/shared";
 import { detectMedia, probeMedia, type DetectedMedia, type ProbeResult } from "./media.js";
 import type { StorageDriver } from "./storage.js";
@@ -85,4 +85,28 @@ export class AssetImporter {
     }).returning();
     return { duplicate: false, assetId: a!.id, assetName: a!.name, versionId: v!.id, version: v!.version };
   }
+
+  /**
+   * Phase 2b — NOUVELLE VERSION d'une ressource existante (même type de média). Les versions précédentes restent
+   * intactes (les références, plans et productions qui les utilisent ne changent pas). Contenu identique à une
+   * version existante de cette ressource → cette version, sans copie.
+   */
+  async recordVersion(tx: Tx, ownerId: string, assetId: string, f: StagedFile, originalName: string): Promise<RecordResult> {
+    importStats.recorded++;
+    const rows = await tx.execute<{ id: string; name: string; kind: MediaKind }>(sql`select id, name, kind from assets where id = ${assetId} and owner_id = ${ownerId} and archived_at is null for update`);
+    const a = rows.rows[0];
+    if (!a) throw new ImportRejected("wrong_kind", 404, "Ressource introuvable");
+    if (a.kind !== f.media.kind) throw new ImportRejected("wrong_kind", 415, `Une nouvelle version doit être du même type (${a.kind})`);
+    const [same] = await tx.select({ id: assetVersions.id, version: assetVersions.version }).from(assetVersions).where(and(eq(assetVersions.assetId, assetId), eq(assetVersions.sha256, f.sha256))).limit(1);
+    if (same) return { duplicate: true, assetId, assetName: a.name, versionId: same.id, version: same.version };
+    const n = (await tx.execute<{ n: number }>(sql`select coalesce(max(version), 0)::int + 1 as n from asset_versions where asset_id = ${assetId}`)).rows[0]!.n;
+    const [v] = await tx.insert(assetVersions).values({
+      assetId, version: n, sha256: f.sha256, storageKey: f.storageKey, originalName: originalName.slice(0, 200),
+      mimeType: f.media.mime, format: f.media.format, sizeBytes: f.size, width: f.probe.width, height: f.probe.height, durationMs: f.probe.durationMs,
+      metadata: f.probe.raw ? { probe: f.probe.raw } : {},
+    }).returning();
+    await tx.update(assets).set({ updatedAt: new Date() }).where(eq(assets.id, assetId));
+    return { duplicate: false, assetId, assetName: a.name, versionId: v!.id, version: v!.version };
+  }
 }
+

@@ -117,6 +117,11 @@ export function DashboardPage() {
         <Stat label="Scènes" value={isLoading ? "…" : (data?.scenes ?? 0)} />
         <Stat label="Ressources" value={isLoading ? "…" : (data?.assets ?? 0)} />
         <Stat label="Stockage utilisé" value={isLoading ? "…" : formatBytes(data?.storageBytes ?? 0)} />
+        <Stat label="Productions en cours" value={isLoading ? "…" : (data?.productionsRunning ?? 0)} />
+        <Stat label="Productions terminées" value={isLoading ? "…" : (data?.productionsCompleted ?? 0)} />
+        <Stat label="Générations en attente" value={isLoading ? "…" : (data?.generationsPending ?? 0)} />
+        <Stat label="Traitements média en cours" value={isLoading ? "…" : (data?.mediaJobsActive ?? 0)} />
+        <Stat label="Montages" value={isLoading ? "…" : (data?.timelines ?? 0)} />
         <Pending label="Productions et générations" phase={6} />
         <Pending label="Coûts (estimé / réel)" phase={4} />
         <div className="card flex h-full flex-col justify-between">

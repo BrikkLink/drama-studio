@@ -1,8 +1,9 @@
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { assetMetaSchema, assetTagsSchema, collectionSchema } from "@drama/shared";
 import {
-  and, assetVersions, assets, desc, eq, isNull, projects, sql,
+  and, assetTags, assetVersions, assets, collectionItems, collections, desc, eq, isNull, projects, sql,
 } from "@drama/database";
 import type { AppContext } from "../app.js";
 import { currentUser, requireUser } from "../lib/auth.js";
@@ -13,6 +14,10 @@ import { ImportRejected } from "../lib/asset-import.js";
 const idParam = z.object({ id: z.string().uuid() });
 const versionParam = z.object({ id: z.string().uuid(), version: z.coerce.number().int().positive() });
 const listQuery = z.object({
+  category: z.string().regex(/^[a-z_]{2,30}$/).optional(),
+  tag: z.string().trim().min(1).max(40).optional(),
+  collectionId: z.string().uuid().optional(),
+  favorite: z.enum(["true", "false"]).optional(),
   kind: z.enum(["image", "video", "audio"]).optional(),
   projectId: z.string().uuid().optional(),
   q: z.string().trim().max(100).optional(),
@@ -73,10 +78,14 @@ export async function assetRoutes(app: FastifyInstance, { db, storage, importer 
     const conds = [eq(assets.ownerId, user.id), isNull(assets.archivedAt)];
     if (q.kind) conds.push(eq(assets.kind, q.kind));
     if (q.projectId) conds.push(eq(assets.projectId, q.projectId));
+    if (q.category) conds.push(eq(assets.category, q.category));
+    if (q.favorite === "true") conds.push(eq(assets.isFavorite, true));
+    if (q.tag) conds.push(sql`exists (select 1 from asset_tags t where t.asset_id = "assets"."id" and t.tag = ${q.tag.toLowerCase()})`);
+    if (q.collectionId) conds.push(sql`exists (select 1 from collection_items ci join collections c on c.id = ci.collection_id where ci.asset_id = "assets"."id" and c.id = ${q.collectionId} and c.owner_id = ${user.id})`);
     if (q.q) conds.push(sql`${assets.name} ILIKE ${"%" + q.q.replace(/[%_\\]/g, "\\$&") + "%"}`);
     const items = await db.select({
       id: assets.id, name: assets.name, kind: assets.kind, projectId: assets.projectId,
-      validationStatus: assets.validationStatus, isFavorite: assets.isFavorite, createdAt: assets.createdAt,
+      validationStatus: assets.validationStatus, isFavorite: assets.isFavorite, category: assets.category, createdAt: assets.createdAt,
       // Requête corrélée écrite en SQL explicite : les colonnes doivent être qualifiées par leur table.
       latestVersion: sql<number>`(select max(av.version) from asset_versions av where av.asset_id = "assets"."id")`.mapWith(Number),
     }).from(assets).where(and(...conds)).orderBy(desc(assets.createdAt)).limit(200);
@@ -90,7 +99,10 @@ export async function assetRoutes(app: FastifyInstance, { db, storage, importer 
     if (!a) throw notFound("Ressource introuvable");
     const versions = await db.select().from(assetVersions)
       .where(eq(assetVersions.assetId, id)).orderBy(desc(assetVersions.version));
-    return { asset: a, versions };
+    const tags = (await db.select({ tag: assetTags.tag }).from(assetTags).where(eq(assetTags.assetId, id))).map((t) => t.tag).sort();
+    const inCollections = (await db.select({ id: collections.id, name: collections.name }).from(collectionItems).innerJoin(collections, eq(collections.id, collectionItems.collectionId))
+      .where(and(eq(collectionItems.assetId, id), isNull(collections.archivedAt)))).map((c) => ({ id: c.id, name: c.name }));
+    return { asset: a, versions, tags, collections: inCollections };
   });
 
   /** Téléchargement / prévisualisation d'une version. */
@@ -112,6 +124,117 @@ export async function assetRoutes(app: FastifyInstance, { db, storage, importer 
     const safeName = v.originalName.replace(/[^\w.\- ]/g, "_");
     reply.header("Content-Disposition", `inline; filename="${safeName}"`);
     return reply.send(storage.open(v.storageKey));
+  });
+
+  /** Métadonnées (nom, description, catégorie, licence, favori). Le fichier lui-même ne change jamais. */
+  app.patch("/api/assets/:id", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const input = assetMetaSchema.parse(req.body);
+    const [a] = await db.update(assets).set({ ...input, updatedAt: new Date() })
+      .where(and(eq(assets.id, id), eq(assets.ownerId, user.id), isNull(assets.archivedAt))).returning();
+    if (!a) throw notFound("Ressource introuvable");
+    await logActivity(db, req, "asset.update", { entityType: "asset", entityId: id, meta: { fields: Object.keys(input) } });
+    return { asset: a };
+  });
+
+  // ---------------------------------------------------------------- Phase 2b
+
+  /** Nouvelle version d'un fichier (même type) ; les versions précédentes et ce qui les utilise ne changent pas. */
+  app.post("/api/assets/:id/versions", async (req, reply) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const [own] = await db.select({ id: assets.id }).from(assets).where(and(eq(assets.id, id), eq(assets.ownerId, user.id), isNull(assets.archivedAt))).limit(1);
+    if (!own) throw notFound("Ressource introuvable");
+    const part = await req.file();
+    if (!part) throw badRequest("no_file", "Aucun fichier reçu");
+    let staged;
+    try { staged = await importer.stage(part.file, { wasTruncated: () => part.file.truncated, origin: "upload-version" }); } catch (e) {
+      if (e instanceof ImportRejected) throw new HttpError(e.statusCode, e.code === "wrong_kind" ? "unsupported_format" : e.code, e.message);
+      throw e;
+    }
+    let rec;
+    try { rec = await db.transaction((tx) => importer.recordVersion(tx, user.id, id, staged, path.basename(part.filename || "fichier"))); } catch (e) {
+      if (e instanceof ImportRejected) throw new HttpError(e.statusCode, e.statusCode === 415 ? "wrong_media_kind" : "not_found", e.message);
+      throw e;
+    }
+    if (!rec.duplicate) await logActivity(db, req, "asset.new_version", { entityType: "asset", entityId: id, meta: { version: rec.version } });
+    return reply.code(rec.duplicate ? 200 : 201).send({ duplicate: rec.duplicate, version: rec.version });
+  });
+
+  app.put("/api/assets/:id/tags", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const { tags } = assetTagsSchema.parse(req.body);
+    const [own] = await db.select({ id: assets.id }).from(assets).where(and(eq(assets.id, id), eq(assets.ownerId, user.id))).limit(1);
+    if (!own) throw notFound("Ressource introuvable");
+    const uniq = [...new Set(tags)];
+    await db.transaction(async (tx) => {
+      await tx.delete(assetTags).where(eq(assetTags.assetId, id));
+      if (uniq.length) await tx.insert(assetTags).values(uniq.map((tag) => ({ assetId: id, tag })));
+    });
+    return { tags: uniq.sort() };
+  });
+
+  app.get("/api/tags", async (req) => {
+    const user = currentUser(req);
+    const rows = await db.execute<{ tag: string; n: number }>(sql`select t.tag, count(*)::int as n from asset_tags t join assets a on a.id = t.asset_id
+      where a.owner_id = ${user.id} and a.archived_at is null group by t.tag order by n desc, t.tag limit 200`);
+    return { items: rows.rows };
+  });
+
+  app.get("/api/collections", async (req) => {
+    const user = currentUser(req);
+    const rows = await db.execute<{ id: string; name: string; description: string | null; n: number }>(sql`select c.id, c.name, c.description,
+      (select count(*)::int from collection_items ci join assets a on a.id = ci.asset_id where ci.collection_id = c.id and a.archived_at is null) as n
+      from collections c where c.owner_id = ${user.id} and c.archived_at is null order by c.name`);
+    return { items: rows.rows };
+  });
+
+  app.post("/api/collections", async (req, reply) => {
+    const user = currentUser(req);
+    const input = collectionSchema.parse(req.body);
+    const [c] = await db.insert(collections).values({ ownerId: user.id, name: input.name, description: input.description ?? null }).returning();
+    return reply.code(201).send({ collection: c });
+  });
+
+  async function ownedCollection(userId: string, id: string) {
+    const [c] = await db.select().from(collections).where(and(eq(collections.id, id), eq(collections.ownerId, userId), isNull(collections.archivedAt))).limit(1);
+    if (!c) throw notFound("Collection introuvable");
+    return c;
+  }
+  app.patch("/api/collections/:id", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const input = collectionSchema.parse(req.body);
+    await ownedCollection(user.id, id);
+    const [c] = await db.update(collections).set({ name: input.name, description: input.description ?? null, updatedAt: new Date() }).where(eq(collections.id, id)).returning();
+    return { collection: c };
+  });
+  /** Archiver une collection ne touche à aucun fichier. */
+  app.post("/api/collections/:id/archive", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    await ownedCollection(user.id, id);
+    await db.update(collections).set({ archivedAt: new Date() }).where(eq(collections.id, id));
+    return { ok: true };
+  });
+  app.post("/api/collections/:id/items", async (req) => {
+    const user = currentUser(req);
+    const { id } = idParam.parse(req.params);
+    const { assetId } = z.object({ assetId: z.string().uuid() }).strict().parse(req.body);
+    await ownedCollection(user.id, id);
+    const [a] = await db.select({ id: assets.id }).from(assets).where(and(eq(assets.id, assetId), eq(assets.ownerId, user.id), isNull(assets.archivedAt))).limit(1);
+    if (!a) throw notFound("Ressource introuvable");
+    await db.insert(collectionItems).values({ collectionId: id, assetId }).onConflictDoNothing();
+    return { ok: true };
+  });
+  app.post("/api/collections/:id/items/:assetId/remove", async (req) => {
+    const user = currentUser(req);
+    const { id, assetId } = z.object({ id: z.string().uuid(), assetId: z.string().uuid() }).parse(req.params);
+    await ownedCollection(user.id, id);
+    await db.delete(collectionItems).where(and(eq(collectionItems.collectionId, id), eq(collectionItems.assetId, assetId)));
+    return { ok: true };
   });
 
   /** Archivage (aucune suppression définitive). */

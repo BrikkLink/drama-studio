@@ -52,7 +52,11 @@ const NEW_TABLES = ["budget_overrides", "budgets", "character_voice_versions", "
   // 0014 (phase 4.10) : graphe de production.
   "productions", "production_tasks", "production_results", "production_events",
   // 0015 (phase 4.11) : cohérence.
-  "coherence_profiles"].sort();
+  "coherence_profiles",
+  // 0016 (phase 7) : Final Cut.
+  "timelines", "timeline_revisions", "timeline_exports",
+  // 0017 (phase 2b) : tags et collections.
+  "asset_tags", "collections", "collection_items"].sort();
 
 describe("migrations 0004 → dernière, sur une copie remplie (0003)", () => {
   let before: Awaited<ReturnType<typeof fingerprints>>;

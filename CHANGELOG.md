@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.17.0 — 15/12/2026 — Phase 2b (Asset Vault) et finitions
+- **Asset Vault** : fiche détaillée d'un fichier (nom, description, catégorie, licence, favori) ; **tags** normalisés (minuscules, 20 max, accents acceptés) ; **collections** (créer, renommer, archiver, ajouter, retirer) ; **nouvelle version** d'un fichier (même type exigé ; contenu identique → rien ajouté ; les anciennes versions restent téléchargeables et intactes) ; filtres favoris, tag, collection.
+- **Épisodes** : titre et synopsis modifiables (`PATCH /api/episodes/:id`, le numéro ne change pas).
+- **Storyboard en PDF** (`GET /api/episodes/:id/storyboard.pdf`) : texte seul, polices PDF standard, aucun fichier copié ; bouton « Exporter (PDF) ».
+- **Tableau de bord** : productions en cours et terminées, générations en attente, traitements média, montages (chiffres réels).
+- **Pages chargées à la demande** : fichier initial 406 Ko (132 Ko compressé) au lieu d'un seul gros fichier.
+- Migration **0017** (3 tables : `asset_tags`, `collections`, `collection_items`) — ajouts seuls.
+- Dépendance ajoutée : `pdfkit` (MIT).
+- **Changements de comportement signalés** : la page Worker média ne propose plus « Rendu Final Cut » ni « Nettoyage audio » (lancés depuis Final Cut et Sound Lab ; le parcours `media` échouait à cause du doublon de libellé) ; `GET /api/assets/:id` renvoie aussi `tags` et `collections` ; `GET /api/dashboard` renvoie 5 compteurs de plus ; le script de batterie e2e note « KO » au lieu d'une ligne vide.
+
+## 0.16.0 — 15/12/2026 — Phase 7 : Final Cut et Sound Lab
+- **Final Cut** : timeline multipiste (vidéo, dialogues, musique, bruitages, ambiance, sous-titres), découpe, transitions (coupe, fondu enchaîné, fondu au noir), volumes, fondus, musique baissée sous les dialogues, normalisation, contrôle de la durée, révisions conservées, aperçu 720p et export final par FFmpeg.
+- Timeline créée depuis une production (« Ouvrir dans Final Cut »).
+- **Sound Lab** : bibliothèque sonore par catégorie, favoris, nettoyage audio (bruit, graves, silences, volume).
+- Métadonnées modifiables des fichiers (`PATCH /api/assets/:id`) ; filtres catégorie et favoris.
+- Migration **0016** (3 tables ; contrainte d'opération élargie) ; nouvelles opérations fermées `render_timeline`, `clean_audio`.
+- **Changements de comportement signalés** : Sound Lab et Final Cut ne sont plus « à venir » dans la navigation ; `media-base.ts` regroupe les définitions de format communes (réexportées comme avant) ; la liste des fichiers renvoie aussi `category`.
+
 ## 0.15.0 — 15/12/2026 — Phase 4.11 : contrôle de cohérence
 - **Cohérence visuelle** mesurée localement (palette HSV, lumière, structure dHash) face au **jeu de référence de la série** ; seuils réglables ; aucun modèle téléchargé ; affiché clairement : ce n'est pas une reconnaissance de visage.
 - Profil par projet, versionné (ancienne version dans le journal) ; suggestions tirées des références validées et de la bible.

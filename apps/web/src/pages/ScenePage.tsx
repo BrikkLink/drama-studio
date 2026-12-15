@@ -65,6 +65,7 @@ export function ScenePage() {
             <span className="text-sm text-muted">{d.tasks.filter((t) => t.status === "validated" && !t.stale).length} / {d.tasks.length} étapes validées · coût {d.cost.estimated} €</span>
             {d.production.status === "running" && <button className="btn-ghost min-h-11 text-sm" onClick={() => void run(() => api.post(`/api/productions/${d.production.id}/pause`))}><Pause size={18} />Pause</button>}
             {d.production.status === "paused" && <button className="btn-ghost min-h-11 text-sm" onClick={() => void run(() => api.post(`/api/productions/${d.production.id}/resume`))}><Play size={18} />Reprendre</button>}
+            {d.tasks.some((t) => (t.kind === "mix" || t.kind === "video") && t.active) && <button className="btn-ghost min-h-11 text-sm" onClick={() => void run(async () => { const r = await api.post<{ timeline: { id: string } }>(`/api/productions/${d.production.id}/timeline`); navigate(`/timelines/${r.timeline.id}`); })}>Ouvrir dans Final Cut</button>}
             {["running", "paused"].includes(d.production.status) && <button className="btn-ghost min-h-11 text-sm" onClick={() => { if (window.confirm("Annuler cette production ? Les fichiers déjà produits restent dans l'Asset Vault.")) void run(() => api.post(`/api/productions/${d.production.id}/cancel`)); }}><X size={18} />Annuler</button>}
           </div>
           {shotIds.map((sid, i) => (

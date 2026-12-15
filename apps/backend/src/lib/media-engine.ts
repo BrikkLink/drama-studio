@@ -37,6 +37,12 @@ export function expectationsFor(spec: MediaOp, expectedDurationMs: number): Part
     const { width, height } = outputSize(spec.format.aspect, spec.format.resolution);
     return { width, height, aspect: spec.format.aspect, audio: "required", container: "mp4", ...dur };
   }
+  if (spec.op === "render_timeline") {
+    const f = spec.preview ? { ...spec.timeline.format, resolution: 720 as const } : spec.timeline.format;
+    const { width, height } = outputSize(f.aspect, f.resolution);
+    return { width, height, aspect: f.aspect, audio: "required", container: "mp4", ...dur };
+  }
+  if (spec.op === "clean_audio") return expectedDurationMs < 0 ? { audio: "required" } : { audio: "required", ...dur };
   if (spec.op === "mix_lines") return { audio: "required", container: "mp4", ...dur };
   if (spec.op === "trim") return { ...dur };
   return {};

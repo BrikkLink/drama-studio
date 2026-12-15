@@ -47,6 +47,11 @@ function refsOf(spec: MediaOp): Array<{ ref: AssetRef; kinds: MediaKind[]; set: 
       ...spec.lines.map((l) => ({ ref: l.audio, kinds: ["audio"] as MediaKind[], set: (r: AssetRef) => { l.audio = r; } }))];
     case "assemble": return spec.clips.map((c) => ({ ref: c.source, kinds: ["video"] as MediaKind[], set: (r: AssetRef) => { c.source = r; } }));
     case "render_final": return [{ ref: spec.source, kinds: ["video"], set: (r) => { spec.source = r; } }];
+    case "clean_audio": return [{ ref: spec.source, kinds: ["audio", "video"], set: (r) => { spec.source = r; } }];
+    case "render_timeline": return [
+      ...spec.timeline.video.map((c) => ({ ref: c.source, kinds: ["video"] as MediaKind[], set: (r: AssetRef) => { c.source = r; } })),
+      ...spec.timeline.audio.map((c) => ({ ref: c.source, kinds: ["audio", "video"] as MediaKind[], set: (r: AssetRef) => { c.source = r; } })),
+    ];
   }
 }
 

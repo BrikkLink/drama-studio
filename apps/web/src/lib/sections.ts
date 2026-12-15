@@ -23,7 +23,7 @@ export const SECTIONS: Section[] = [
   { path: "/prompts", label: "Prompt Factory", icon: Sparkles, phase: null },
   { path: "/storyboard", label: "Storyboard", icon: Clapperboard, phase: null },
   { path: "/production", label: "Production Room", icon: Workflow, phase: null },
-  { path: "/sound", label: "Sound Lab", icon: Music, phase: 4 },
-  { path: "/final-cut", label: "Final Cut", icon: Film, phase: 7 },
+  { path: "/sound", label: "Sound Lab", icon: Music, phase: null },
+  { path: "/final-cut", label: "Final Cut", icon: Film, phase: null },
   { path: "/settings", label: "Réglages", icon: Settings, phase: null },
 ];

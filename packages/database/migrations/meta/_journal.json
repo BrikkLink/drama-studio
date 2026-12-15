@@ -113,6 +113,20 @@
       "when": 1797289549478,
       "tag": "0015_coherence",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797291172394,
+      "tag": "0016_final_cut",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797291948368,
+      "tag": "0017_asset_vault_2b",
+      "breakpoints": true
     }
   ]
 }

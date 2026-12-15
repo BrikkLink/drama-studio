@@ -63,6 +63,12 @@ export interface DashboardStats {
   environments: number;
   scenes: number;
   storageBytes: number;
+  /** Phase 4.10 / 7 : productions, tâches et montages (chiffres réels). */
+  productionsRunning: number;
+  productionsCompleted: number;
+  mediaJobsActive: number;
+  generationsPending: number;
+  timelines: number;
   recentAssets: Array<{ id: string; name: string; kind: MediaKind; createdAt: string }>;
   recentActivity: Array<{ id: string; action: string; createdAt: string; meta: unknown }>;
 }
@@ -186,6 +192,8 @@ export interface VoiceVersionInfo {
 
 export const seasonCreateSchema = z.object({ number: z.number().int().min(1).max(999), title: optText(200) });
 export const episodeCreateSchema = z.object({ number: z.number().int().min(1).max(9999), title: z.string().trim().min(1).max(200), synopsis: optText(8000) });
+export const episodeUpdateSchema = z.object({ title: z.string().trim().min(1).max(200).optional(), synopsis: optText(8000) }).strict()
+  .refine((o) => Object.keys(o).length > 0, "Aucune modification");
 export const episodeCharacterSchema = z.object({ characterId: z.string().uuid(), role: optText(200) });
 
 // =============================================================================
@@ -351,4 +359,5 @@ export * from "./lipsync.js";
 export * from "./performance.js";
 export * from "./coherence.js";
 export * from "./media-ops.js";
+export * from "./timeline.js";
 export * from "./production.js";

@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Music, Search, Upload } from "lucide-react";
+import { Archive, Info, Music, Search, Star, Upload } from "lucide-react";
 import { ACCEPTED_EXTENSIONS, type MediaKind } from "@drama/shared";
 import { api, ApiError, uploadFile } from "../lib/api";
 import { PageHeader } from "../components/PageHeader";
+import { AssetDetailSheet } from "../components/AssetDetailSheet";
 
-interface AssetItem { id: string; name: string; kind: MediaKind; createdAt: string; latestVersion: number }
+interface AssetItem { id: string; name: string; kind: MediaKind; createdAt: string; latestVersion: number; isFavorite: boolean }
 interface UploadLine { key: string; name: string; pct: number; status: "upload" | "ok" | "dup" | "error"; message?: string }
 
 const FILTERS: Array<{ value: "" | MediaKind; label: string }> = [
@@ -31,12 +32,21 @@ export function AssetsPage() {
   const [q, setQ] = useState("");
   const [lines, setLines] = useState<UploadLine[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [fav, setFav] = useState(false);
+  const [tag, setTag] = useState("");
+  const [col, setCol] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const tags = useQuery({ queryKey: ["tags"], queryFn: () => api.get<{ items: Array<{ tag: string; n: number }> }>("/api/tags") });
+  const cols = useQuery({ queryKey: ["collections"], queryFn: () => api.get<{ items: Array<{ id: string; name: string; n: number }> }>("/api/collections") });
 
   const params = new URLSearchParams();
   if (kind) params.set("kind", kind);
   if (q.trim()) params.set("q", q.trim());
+  if (fav) params.set("favorite", "true");
+  if (tag) params.set("tag", tag);
+  if (col) params.set("collectionId", col);
   const { data, isLoading } = useQuery({
-    queryKey: ["assets", kind, q.trim()],
+    queryKey: ["assets", kind, q.trim(), fav, tag, col],
     queryFn: () => api.get<{ items: AssetItem[] }>(`/api/assets?${params}`),
   });
 
@@ -110,6 +120,15 @@ export function AssetsPage() {
               className={`btn min-h-11 px-2 text-sm ${kind === f.value ? "bg-brand text-cream" : "border border-line"}`}>{f.label}</button>
           ))}
         </div>
+        <div className="grid grid-cols-3 gap-2">
+          <button aria-pressed={fav} onClick={() => setFav(!fav)} className={`btn min-h-11 px-2 text-sm ${fav ? "bg-brand text-cream" : "border border-line"}`}><Star size={16} />Favoris</button>
+          <select aria-label="Filtrer par tag" className="input min-h-11" value={tag} onChange={(e) => setTag(e.target.value)}>
+            <option value="">Tous les tags</option>{tags.data?.items.map((t) => <option key={t.tag} value={t.tag}>{t.tag} ({t.n})</option>)}
+          </select>
+          <select aria-label="Filtrer par collection" className="input min-h-11" value={col} onChange={(e) => setCol(e.target.value)}>
+            <option value="">Toutes les collections</option>{cols.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.n})</option>)}
+          </select>
+        </div>
       </div>
 
       {isLoading ? <p className="text-muted">Chargement…</p> : data?.items.length ? (
@@ -118,7 +137,8 @@ export function AssetsPage() {
             <li key={a.id} className="card flex flex-col gap-2 p-2">
               <Preview a={a} />
               <div className="flex items-center justify-between gap-1 px-1">
-                <span className="truncate text-sm font-medium" title={a.name}>{a.name}</span>
+                <span className="truncate text-sm font-medium" title={a.name}>{a.isFavorite && <Star size={14} className="mr-1 inline fill-brand-2 text-brand-2" />}{a.name}</span>
+                <button aria-label={`Détails de ${a.name}`} className="shrink-0 rounded-lg p-2 text-muted hover:text-cream" onClick={() => setOpen(a.id)}><Info size={18} /></button>
                 <button aria-label={`Archiver ${a.name}`} className="shrink-0 rounded-lg p-2 text-muted hover:text-cream"
                   onClick={() => { if (confirm(`Archiver « ${a.name} » ? Le fichier est conservé.`)) archive.mutate(a.id); }}>
                   <Archive size={18} />
@@ -127,7 +147,8 @@ export function AssetsPage() {
             </li>
           ))}
         </ul>
-      ) : <p className="card text-muted">Aucun média{kind || q ? " pour ce filtre" : ". Appuie sur « Importer »"}.</p>}
+      ) : <p className="card text-muted">Aucun média{kind || q || fav || tag || col ? " pour ce filtre" : ". Appuie sur « Importer »"}.</p>}
+      {open && <AssetDetailSheet id={open} onClose={() => setOpen(null)} />}
     </>
   );
 }

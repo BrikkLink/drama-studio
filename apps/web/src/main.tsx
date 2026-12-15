@@ -1,32 +1,37 @@
-import { StrictMode } from "react";
+import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes } from "react-router";
 import "./index.css";
+// Pages chargées à la demande : le téléphone ne télécharge que ce qu'il affiche.
+const AssetsPage = lazy(() => import("./pages/AssetsPage").then((m) => ({ default: m.AssetsPage })));
+const CharacterPage = lazy(() => import("./pages/CharacterPage").then((m) => ({ default: m.CharacterPage })));
+const CharactersPage = lazy(() => import("./pages/CharactersPage").then((m) => ({ default: m.CharactersPage })));
+const ProjectPage = lazy(() => import("./pages/ProjectPage").then((m) => ({ default: m.ProjectPage })));
+const EnvironmentPage = lazy(() => import("./pages/EnvironmentPage").then((m) => ({ default: m.EnvironmentPage })));
+const EnvironmentsPage = lazy(() => import("./pages/EnvironmentsPage").then((m) => ({ default: m.EnvironmentsPage })));
+const EpisodePage = lazy(() => import("./pages/EpisodePage").then((m) => ({ default: m.EpisodePage })));
+const ProjectsPage = lazy(() => import("./pages/ProjectsPage").then((m) => ({ default: m.ProjectsPage })));
+const SettingsPage = lazy(() => import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const ProvidersPage = lazy(() => import("./pages/ProvidersPage").then((m) => ({ default: m.ProvidersPage })));
+const PromptsPage = lazy(() => import("./pages/PromptsPage").then((m) => ({ default: m.PromptsPage })));
+const PromptPage = lazy(() => import("./pages/PromptPage").then((m) => ({ default: m.PromptPage })));
+const GenerationPage = lazy(() => import("./pages/ProductionPage").then((m) => ({ default: m.GenerationPage })));
+const ProductionPage = lazy(() => import("./pages/ProductionPage").then((m) => ({ default: m.ProductionPage })));
+const ShotPage = lazy(() => import("./pages/ShotPage").then((m) => ({ default: m.ShotPage })));
+const PerformancePage = lazy(() => import("./pages/PerformancePage").then((m) => ({ default: m.PerformancePage })));
+const MediaPage = lazy(() => import("./pages/MediaPage").then((m) => ({ default: m.MediaPage })));
+const ScenePage = lazy(() => import("./pages/ScenePage").then((m) => ({ default: m.ScenePage })));
+const FinalCutPage = lazy(() => import("./pages/FinalCutPage").then((m) => ({ default: m.FinalCutPage })));
+const TimelinePage = lazy(() => import("./pages/FinalCutPage").then((m) => ({ default: m.TimelinePage })));
+const SoundLabPage = lazy(() => import("./pages/SoundLabPage").then((m) => ({ default: m.SoundLabPage })));
+const StoryboardPage = lazy(() => import("./pages/StoryboardPage").then((m) => ({ default: m.StoryboardPage })));
 import { Layout } from "./components/Layout";
 import { useSession } from "./lib/session";
 import { SECTIONS } from "./lib/sections";
-import { AssetsPage } from "./pages/AssetsPage";
 import { AuthPage } from "./pages/AuthPage";
-import { CharacterPage } from "./pages/CharacterPage";
-import { CharactersPage } from "./pages/CharactersPage";
-import { ProjectPage } from "./pages/ProjectPage";
 import { ComingSoonPage } from "./pages/ComingSoonPage";
 import { DashboardPage } from "./pages/DashboardPage";
-import { EnvironmentPage } from "./pages/EnvironmentPage";
-import { EnvironmentsPage } from "./pages/EnvironmentsPage";
-import { EpisodePage } from "./pages/EpisodePage";
-import { ProjectsPage } from "./pages/ProjectsPage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { ProvidersPage } from "./pages/ProvidersPage";
-import { PromptsPage } from "./pages/PromptsPage";
-import { PromptPage } from "./pages/PromptPage";
-import { GenerationPage, ProductionPage } from "./pages/ProductionPage";
-import { ShotPage } from "./pages/ShotPage";
-import { PerformancePage } from "./pages/PerformancePage";
-import { MediaPage } from "./pages/MediaPage";
-import { ScenePage } from "./pages/ScenePage";
-import { StoryboardPage } from "./pages/StoryboardPage";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
 
@@ -40,6 +45,8 @@ const PAGES: Record<string, React.ReactNode> = {
   "/prompts": <PromptsPage />,
   "/production": <ProductionPage />,
   "/storyboard": <StoryboardPage />,
+  "/final-cut": <FinalCutPage />,
+  "/sound": <SoundLabPage />,
 };
 
 function App() {
@@ -48,6 +55,7 @@ function App() {
   if (error) return <div className="flex min-h-dvh items-center justify-center p-6 text-center text-red-300">Serveur injoignable. Réessaie dans un instant.</div>;
   if (!user) return <AuthPage />;
   return (
+    <Suspense fallback={<p className="p-4 text-muted">Chargement…</p>}>
     <Routes>
       <Route element={<Layout />}>
         {SECTIONS.map((s) => (
@@ -63,10 +71,12 @@ function App() {
         <Route path="/prompts/:id" element={<PromptPage />} />
         <Route path="/production/media" element={<MediaPage />} />
         <Route path="/scenes/:id/production" element={<ScenePage />} />
+        <Route path="/timelines/:id" element={<TimelinePage />} />
         <Route path="/production/:id" element={<GenerationPage />} />
         <Route path="*" element={<DashboardPage />} />
       </Route>
     </Routes>
+    </Suspense>
   );
 }
 

@@ -250,3 +250,8 @@ Les moteurs IA ne sont que des exécutants. La cohérence vit dans le studio, ve
 - Mesures pures dans `@drama/shared` (testables sans FFmpeg) ; extraction d'images 64 × 64 par FFmpeg (`rgbFrame`) dans le worker média ; résultat `drama-coherence/1` stocké dans la tâche.
 - Aucune dépendance à un modèle d'IA : les indicateurs sont explicables et reproductibles.
 
+## Phase 7 — Final Cut et Sound Lab
+- Détails : [docs/FINAL_CUT.md](docs/FINAL_CUT.md).
+- La timeline est une donnée JSON validée par `timelineDataSchema` ; le placement (`layoutTimeline`) est partagé écran / serveur ; le rendu est l'opération fermée `render_timeline` (graphe FFmpeg construit à partir de nombres validés et de fichiers du serveur).
+- Concurrence : enregistrement conditionné à la révision de départ (pas d'écrasement silencieux entre deux onglets).
+

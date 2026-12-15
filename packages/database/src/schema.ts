@@ -1373,7 +1373,7 @@ export const mediaJobs = pgTable("media_jobs", {
   index("media_jobs_owner_idx").on(t.ownerId, t.createdAt),
   index("media_jobs_shot_idx").on(t.shotId),
   index("media_jobs_scene_idx").on(t.sceneId),
-  check("media_jobs_op", sql`${t.op} in ('check', 'trim', 'mix_lines', 'assemble', 'render_final', 'analyze')`),
+  check("media_jobs_op", sql`${t.op} in ('check', 'trim', 'mix_lines', 'assemble', 'render_final', 'analyze', 'render_timeline', 'clean_audio')`),
   check("media_jobs_finished", sql`(${t.status} in ('completed', 'failed', 'canceled')) = (${t.finishedAt} is not null)`),
   check("media_jobs_output", sql`${t.outputAssetVersionId} is null or ${t.status} = 'completed'`),
   check("media_jobs_attempts", sql`${t.attemptCount} between 0 and 10 and ${t.maxAttempts} between 1 and 10`),
@@ -1509,3 +1509,79 @@ export const coherenceProfiles = pgTable("coherence_profiles", {
   uniqueIndex("coherence_profiles_project_uq").on(t.projectId),
   check("coherence_profiles_version", sql`${t.version} >= 1`),
 ]);
+
+// ============================================================================================================
+// Phase 7 — Final Cut (timelines, révisions, exports)
+// ============================================================================================================
+
+/** Timeline de montage : contenu complet en JSON (validé par `timelineDataSchema`), révision incrémentée à chaque enregistrement. */
+export const timelines = pgTable("timelines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "restrict" }),
+  productionId: uuid("production_id").references(() => productions.id, { onDelete: "restrict" }),
+  title: text("title").notNull(),
+  revision: integer("revision").notNull().default(1),
+  data: jsonb("data").notNull(),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  index("timelines_owner_idx").on(t.ownerId, t.updatedAt),
+  index("timelines_project_idx").on(t.projectId),
+  check("timelines_revision", sql`${t.revision} >= 1`),
+  check("timelines_title", sql`char_length(${t.title}) between 1 and 200`),
+]);
+
+/** Chaque révision enregistrée est conservée (ajout seul) : rien n'est écrasé silencieusement. */
+export const timelineRevisions = pgTable("timeline_revisions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  timelineId: uuid("timeline_id").notNull().references(() => timelines.id, { onDelete: "restrict" }),
+  revision: integer("revision").notNull(),
+  title: text("title").notNull(),
+  data: jsonb("data").notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("timeline_revisions_uq").on(t.timelineId, t.revision)]);
+
+/** Exports (aperçu rapide ou rendu final) d'une révision précise. */
+export const timelineExports = pgTable("timeline_exports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  timelineId: uuid("timeline_id").notNull().references(() => timelines.id, { onDelete: "restrict" }),
+  revision: integer("revision").notNull(),
+  preview: boolean("preview").notNull(),
+  mediaJobId: uuid("media_job_id").notNull().references(() => mediaJobs.id, { onDelete: "restrict" }),
+  createdAt: createdAt(),
+}, (t) => [index("timeline_exports_tl_idx").on(t.timelineId, t.createdAt), uniqueIndex("timeline_exports_job_uq").on(t.mediaJobId)]);
+
+// ============================================================================================================
+// Phase 2b — Asset Vault : tags, collections (les favoris, la catégorie et la licence existent déjà sur `assets`)
+// ============================================================================================================
+
+export const assetTags = pgTable("asset_tags", {
+  assetId: uuid("asset_id").notNull().references(() => assets.id, { onDelete: "restrict" }),
+  tag: text("tag").notNull(),
+  createdAt: createdAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  primaryKey({ columns: [t.assetId, t.tag] }),
+  index("asset_tags_tag_idx").on(t.tag),
+  check("asset_tags_format", sql`${t.tag} ~ '^[a-z0-9àâäçéèêëîïôöùûüÿœæ _-]{1,40}$'`),
+]);
+
+export const collections = pgTable("collections", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  name: text("name").notNull(),
+  description: text("description"),
+  archivedAt: ts("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t): PgTableExtraConfigValue[] => [
+  index("collections_owner_idx").on(t.ownerId),
+  check("collections_name", sql`char_length(${t.name}) between 1 and 100`),
+]);
+
+export const collectionItems = pgTable("collection_items", {
+  collectionId: uuid("collection_id").notNull().references(() => collections.id, { onDelete: "restrict" }),
+  assetId: uuid("asset_id").notNull().references(() => assets.id, { onDelete: "restrict" }),
+  addedAt: ts("added_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.collectionId, t.assetId] }), index("collection_items_asset_idx").on(t.assetId)]);

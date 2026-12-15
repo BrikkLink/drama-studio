@@ -19,7 +19,7 @@ import {
   and, asc, assetVersions, desc, eq, inArray, isNull, lipsyncTracks, mediaJobs, productionResults, productionTasks, productions, shots, sql,
   type Database,
 } from "@drama/database";
-import { PRODUCTION_TASK_KIND_LABELS, type MediaOp, type ProductionSettings, type ProductionTaskKind, type ShotInfo, type SubtitleCue } from "@drama/shared";
+import { PRODUCTION_TASK_KIND_LABELS, timelineDataSchema, type MediaOp, type ProductionSettings, type ProductionTaskKind, type ShotInfo, type SubtitleCue, type TimelineData } from "@drama/shared";
 import { createMediaJob } from "../routes/media.js";
 import { trackInputHash } from "../routes/performance.js";
 import { projectProfile, startCoherenceCheck } from "../routes/coherence.js";
@@ -335,3 +335,32 @@ export class ProductionEngine {
 }
 
 export const taskLabel = (k: ProductionTaskKind) => PRODUCTION_TASK_KIND_LABELS[k];
+
+/**
+ * Phase 7 — timeline Final Cut pré-remplie depuis une production : un clip par plan (pose des voix validée, sinon
+ * vidéo du plan), sous-titres tirés des dialogues calés sur la durée réelle de chaque clip.
+ */
+export async function productionTimeline(db: Database, p: Production): Promise<TimelineData> {
+  const tasks = await db.select().from(productionTasks).where(eq(productionTasks.productionId, p.id)).orderBy(asc(productionTasks.position));
+  const byKey = new Map(tasks.map((t) => [t.key, t]));
+  const shotIds = tasks.filter((t) => t.kind === "video").map((t) => t.shotId!);
+  const info = new Map((await loadShots(db, shotIds)).map((s) => [s.id, s]));
+  const settings = p.settings as ProductionSettings;
+  const data = timelineDataSchema.parse({ format: settings.format, burnSubtitles: settings.burnSubtitles });
+  let offset = 0;
+  for (const sid of shotIds) {
+    const t = byKey.get(`shot:${sid}:mix`) ?? byKey.get(`shot:${sid}:video`);
+    const r = t ? await activeResult(db, t.id) : null;
+    if (!r?.assetVersionId) continue;
+    const ref = await assetRefOf(db, r.assetVersionId);
+    data.video.push({ id: `p${data.video.length + 1}`, source: { assetId: ref.assetId, version: ref.version }, transition: { type: "cut", durationMs: 0 }, gainDb: 0, muted: false });
+    const dur = ref.durationMs ?? 0;
+    if (settings.subtitles) for (const b of lineBeats(info.get(sid)!)) {
+      const l = b.line!; const start = b.startMs + l.pauseBeforeMs;
+      const end = Math.min(start + (l.measuredDurationMs ?? Math.max(800, b.plannedMs - l.pauseBeforeMs - l.pauseAfterMs)), dur);
+      if (start < dur && end - start >= 200) data.subtitles.push({ startMs: offset + start, endMs: offset + end, text: l.text.slice(0, 300) });
+    }
+    offset += dur;
+  }
+  return data;
+}

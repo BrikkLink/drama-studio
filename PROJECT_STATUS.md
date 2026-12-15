@@ -1,8 +1,8 @@
 # PROJECT_STATUS
 
-**Mis à jour :** 14/12/2026
-**Phase actuelle :** bloc 4.9 → 4.11 ✅ terminé (autorisé par Kuros le 14/12/2026) : worker média, graphe de production, contrôle de cohérence — construits et testés, **en attente de validation**. 4.8 clôturée.
-**Prochaine étape :** ta validation du bloc. Puis, sur ton autorisation explicite : jalon « premier plan réel » (budget ≤ 15 €) ou Final Cut (timeline). Aucun moteur réel activé.
+**Mis à jour :** 15/12/2026
+**Phase actuelle :** bloc « tout ce qui reste » terminé (autorisé le 15/12/2026) : phase 7 Final Cut + Sound Lab ✅, Asset Vault 2b ✅, finitions ✅.
+**Prochaine étape :** déploiement sur la VM Oracle puis 1er plan réel (budget ≤ 15 €) — uniquement sur ton autorisation explicite ; ensuite phase 8 (stabilisation).
 
 **Avancement estimé :** MVP ≈ 63 % · produit complet ≈ 34 % (connecteurs image, vidéo, voix prêts mais jamais exécutés pour de vrai ; production d'épisode et montage à venir)
 
@@ -66,6 +66,10 @@
 | **Graphe de production** : plan présenté et confirmé, étapes dépendantes, validations humaines, export validé (critère 10 sans génération réelle) | `production.test.ts` (14), `production.py` |
 | **Critère 12** : refaire un seul plan sans refaire les autres ; résultats précédents conservés | `production.test.ts`, `production.py` |
 | **Critère 11** : erreur (vidéo corrompue) isolée puis reprise de l'étape | `production.test.ts` |
+| **Final Cut** : timeline multipiste, transitions, musique baissée sous la voix, sous-titres, révisions, aperçu et export 1080 × 1920 ; timeline depuis une production | `finalcut.test.ts` (10), `finalcut.py` |
+| **Sound Lab** : bibliothèque par catégorie, favoris, nettoyage audio | `finalcut.test.ts`, `finalcut.py` |
+| **Asset Vault 2b** : métadonnées, favoris, tags, collections, nouvelle version (doublon et mauvais type refusés, anciennes versions intactes), filtres | `assetvault.test.ts` (3), `assetvault.py` |
+| Épisode : titre et synopsis modifiables · storyboard PDF lisible (accents, répliques) · tableau de bord complété · pages à la demande | `finitions.test.ts` (4), `assetvault.py` |
 | **Cohérence** : palette, lumière, structure face au jeu de référence de la série ; seuils ; contrôle automatique en production ; honnête (pas de reconnaissance de visage) | `coherence.test.ts` (7), `coherence.py` |
 
 ## Migrations
@@ -83,32 +87,34 @@
 | `0009_cancel_refunds` | issue des annulations + journal des remboursements (ajout seul) — ajouts uniquement |
 | `0010_voice_versions` | fiche vocale versionnée et protégée — ajouts uniquement |
 | `0011_shots_art_direction` | bible artistique, plans, temps de jeu, répliques, historique (7 tables) + `generation_requests.shot_id` — ajouts uniquement |
+| `0017_asset_vault_2b` | tags, collections, contenu des collections (3 tables) — ajouts uniquement |
+| `0016_final_cut` | timelines, révisions, exports (3 tables) ; contrainte d'opération élargie — sans perte |
 | `0015_coherence` | profil de cohérence par série (1 table) ; contrainte `media_jobs_op` élargie — sans perte |
 | `0014_production_graph` | productions, étapes, résultats, historique (4 tables) — ajouts uniquement |
 | `0013_media_worker` | file du worker média + historique (2 tables) — ajouts uniquement |
 | `0012_lipsync_performance` | pistes labiales, performances, tâches de lip sync + historique (4 tables) ; 8 colonnes sur `dialogue_lines` avec valeurs neutres — ajouts uniquement |
 
-Vérifiées : base vide → 0015 ; bases en 0003, 0006 et 0011 remplies → 0015 (tests) ; copie de la production simulée → 0015 le 14/12/2026 (9 tables d'origine identiques octet pour octet, 2ᵉ exécution sans effet, production intacte, copie supprimée).
+Vérifiées : base vide → 0017 ; bases en 0003, 0006 et 0011 remplies → 0017 (tests) ; copie de la production simulée → 0017 le 15/12/2026 (9 tables d'origine identiques octet pour octet, 2ᵉ exécution sans effet, production intacte, copie supprimée).
 
-## Tests (dernier passage : 14/12/2026)
-- Backend : **458 / 458** — dont `coherence` 7 · `production` 14 · `media` 22 · `lipsync` 31 · `staging` 31 · `voice` 26 · `pixverse` 46 · `cancel-refunds` 12 · `real-providers` 56 · `generations` 43 · `isolation` 10 · `migration` 6
-- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` · `voice` · `storyboard` · `performance` · `media` · `production` · `coherence` — 16/16 ✅
+## Tests (dernier passage : 15/12/2026)
+- Backend : **475 / 475** — dont `finitions` 4 · `assetvault` 3 · `finalcut` 10 · `coherence` 7 · `production` 14 · `media` 22 · `lipsync` 31 · `staging` 31 · `voice` 26 · `pixverse` 46 · `cancel-refunds` 12 · `real-providers` 56 · `generations` 43 · `isolation` 10 · `migration` 6
+- Navigateur (téléphone, + PC pour les 3 derniers) : `mobile_flow` · `character_vault` · `world_builder` · `providers` · `prompt_factory` (×3) · `generations` · `real_providers` · `video` · `voice` · `storyboard` · `performance` · `media` · `production` · `coherence` · `finalcut` · `assetvault` — 18/18 ✅
 - Sauvegarde / restauration : ✅ (voir RECOVERY.md)
 - **Non testé** : vrai téléphone, vraie VM Oracle, minuteurs systemd, destination distante réelle, `drama-credentials` dans son emballage systemd/sudo (testé en direct)
 - **Aucune génération réelle, aucun appel à un fournisseur, aucun crédit consommé, aucun déploiement** en phases 4.1 à 4.11 (les vrais adaptateurs n'ont parlé qu'à des faux serveurs locaux)
 
 ## Restant
 - Déploiement : VM Oracle, ports 80/443, accès dépôt, destination de sauvegarde distante, mot de passe de sauvegarde à recopier
-- Phase 2b : Asset Vault (tags, collections, favoris, nouvelles versions, métadonnées)
-- Export PDF du storyboard (le JSON est fait)
-- Feuille de route (`docs/ROADMAP_PRODUCTION.md`) : 4.11 worker média · 4.10 graphe de production · 4.11 contrôle de cohérence · puis 1er plan réel (budget ≤ 15 €, sur ton accord)
+- 1er plan réel (budget ≤ 15 €, sur ton accord) — la chaîne 4.9 → 4.11 et Final Cut sont prêtes
+- Production d'un **épisode entier** d'un seul clic (aujourd'hui : scène par scène, puis assemblage dans Final Cut)
 - Vraies générations Cloudflare / Hugging Face / PixVerse / voix (critères 7, 8) à faire sur la VM avec ton accord
-- Phases 6 à 8 : production automatisée, Final Cut (timeline), stabilisation
+- Phase 8 : stabilisation (tests réels sur la VM, installation)
 - Avant mise en ligne : les 4 correctifs listés dans le dossier de préproduction (clés B2 dans backup.env, accès aux métadonnées Oracle, état « dernière sauvegarde », restauration de contrôle mensuelle)
 
 ## Limites connues
-- Bundle JS ~520 Ko : découpage par page à faire
-- Épisodes : pas encore de modification du titre/synopsis
+- Fichier JS initial encore 406 Ko (132 Ko compressé) : schémas partagés chargés d'emblée
+- Storyboard PDF : texte seul (pas encore les images de référence des plans) ; caractères hors Latin-1 remplacés
+- Asset Vault : pas de détection de doublon entre fichiers différents d'une même série au-delà du SHA-256 exact
 - Le réordonnancement se fait par boutons ↑/↓ (pas de glisser-déposer)
 - Continuité : contrôlée entre plans consécutifs d'une même scène ; pas encore entre épisodes
 - Durée des répliques : estimée (14 caractères/s) tant qu'aucun audio n'est associé

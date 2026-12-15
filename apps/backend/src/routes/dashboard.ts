@@ -32,7 +32,14 @@ export async function dashboardRoutes(app: FastifyInstance, { db }: AppContext) 
         .where(and(eq(projects.ownerId, user.id), isNull(projects.archivedAt), isNull(episodes.archivedAt), isNull(scenes.archivedAt))),
     ]);
 
+    const extra = (await db.execute<{ pr: number; pc: number; mj: number; gp: number; tl: number }>(sql`select
+      (select count(*)::int from productions where owner_id = ${user.id} and status in ('running','paused')) as pr,
+      (select count(*)::int from productions where owner_id = ${user.id} and status = 'completed') as pc,
+      (select count(*)::int from media_jobs where owner_id = ${user.id} and status in ('pending','running')) as mj,
+      (select count(*)::int from generation_requests where owner_id = ${user.id} and status in ('queued','preparing','running')) as gp,
+      (select count(*)::int from timelines where owner_id = ${user.id} and archived_at is null) as tl`)).rows[0]!;
     return {
+      productionsRunning: extra.pr, productionsCompleted: extra.pc, mediaJobsActive: extra.mj, generationsPending: extra.gp, timelines: extra.tl,
       projects: p?.n ?? 0,
       assets: a?.n ?? 0,
       characters: c?.n ?? 0,

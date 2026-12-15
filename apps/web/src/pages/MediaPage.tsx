@@ -9,6 +9,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { ArrowDown, ArrowLeft, ArrowUp, Ban, Play, Plus, RotateCcw, X } from "lucide-react";
 import { MEDIA_JOB_STATUS_LABELS, MEDIA_OP_LABELS, type MediaOpName, type QcReport } from "@drama/shared";
+/** Opérations lancées depuis leur propre page (Final Cut, Sound Lab) : pas de formulaire ici. */
+const DEDICATED = new Set<MediaOpName>(["render_timeline", "clean_audio"]);
 import { api, errorMessage, fileUrl } from "../lib/api";
 import { AssetPicker } from "../components/AssetPicker";
 import { ErrorText } from "../components/ui";
@@ -55,7 +57,7 @@ export function MediaPage() {
       <section className="card my-4 space-y-3" aria-labelledby="new-title">
         <h2 id="new-title" className="text-lg font-semibold">Nouvelle opération</h2>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" role="radiogroup" aria-label="Opération">
-          {(Object.keys(MEDIA_OP_LABELS) as MediaOpName[]).map((o) => (
+          {(Object.keys(MEDIA_OP_LABELS) as MediaOpName[]).filter((o) => !DEDICATED.has(o)).map((o) => (
             <button key={o} role="radio" aria-checked={op === o} className={`btn min-h-12 text-sm ${op === o ? "bg-brand text-cream" : "border border-line"}`} onClick={() => setOp(o)}>{MEDIA_OP_LABELS[o]}</button>
           ))}
         </div>

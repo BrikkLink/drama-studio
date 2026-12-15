@@ -33,6 +33,8 @@ const SELF_SCOPED = new Set([
   // (les identifiants glissés dans le corps sont attaqués dans bodyAttacks).
   "GET /api/lipsync/engines", "GET /api/lipsync-jobs", "POST /api/lipsync-jobs",
   "GET /api/media/capabilities", "GET /api/media-jobs", "POST /api/media-jobs",
+  "GET /api/timelines", "POST /api/timelines",
+  "GET /api/tags", "GET /api/collections", "POST /api/collections",
 ]);
 
 /** Une attaque par route protégée : clé = « MÉTHODE motif-de-route ». */
@@ -207,6 +209,22 @@ function attacks(): Record<string, { url: string; body?: unknown }> {
     "PUT /api/projects/:id/coherence-profile": { url: `/api/projects/${a.project}/coherence-profile`, body: { references: [{ assetId: b.image }] } },
     "POST /api/assets/:id/coherence-check": { url: `/api/assets/${a.video}/coherence-check`, body: { projectId: b.project } },
     "GET /api/assets/:id/coherence-checks": { url: `/api/assets/${a.video}/coherence-checks` },
+    "PATCH /api/assets/:id": { url: `/api/assets/${a.video}`, body: { name: "volé" } },
+    "GET /api/timelines/:id": { url: `/api/timelines/${a.timeline}` },
+    "PUT /api/timelines/:id": { url: `/api/timelines/${a.timeline}`, body: { data: {}, baseRevision: 1 } },
+    "GET /api/timelines/:id/revisions": { url: `/api/timelines/${a.timeline}/revisions` },
+    "POST /api/timelines/:id/restore": { url: `/api/timelines/${a.timeline}/restore`, body: { revision: 1 } },
+    "POST /api/timelines/:id/render": { url: `/api/timelines/${a.timeline}/render`, body: {} },
+    "POST /api/timelines/:id/archive": { url: `/api/timelines/${a.timeline}/archive` },
+    "POST /api/productions/:id/timeline": { url: `/api/productions/${a.production}/timeline` },
+    "POST /api/assets/:id/versions": { url: `/api/assets/${a.image}/versions` },
+    "PUT /api/assets/:id/tags": { url: `/api/assets/${a.image}/tags`, body: { tags: ["volé"] } },
+    "PATCH /api/collections/:id": { url: `/api/collections/${a.collection}`, body: { name: "volé" } },
+    "POST /api/collections/:id/archive": { url: `/api/collections/${a.collection}/archive` },
+    "POST /api/collections/:id/items": { url: `/api/collections/${a.collection}/items`, body: { assetId: b.image } },
+    "POST /api/collections/:id/items/:assetId/remove": { url: `/api/collections/${a.collection}/items/${a.image}/remove` },
+    "GET /api/episodes/:id/storyboard.pdf": { url: `/api/episodes/${a.episode}/storyboard.pdf` },
+    "PATCH /api/episodes/:id": { url: `/api/episodes/${a.episode}`, body: { title: "volé" } },
   };
 }
 
@@ -291,6 +309,9 @@ function bodyAttacks(): Array<{ name: string; method: string; url: string; body:
     { name: "tâches média de la scène de A", method: "GET", url: `/api/media-jobs?sceneId=${a.scene}`, body: undefined },
     { name: "image de A dans mon jeu de référence", method: "PUT", url: `/api/projects/${b.project}/coherence-profile`, body: { references: [{ assetId: a.image }] } },
     { name: "contrôle de ma vidéo avec le profil de A", method: "POST", url: `/api/assets/${b.video}/coherence-check`, body: { projectId: a.project } },
+    { name: "vidéo de A dans ma timeline", method: "POST", url: "/api/timelines", body: { projectId: b.project, title: "x", data: { video: [{ id: "v", source: { assetId: a.video } }] } } },
+    { name: "ma timeline dans le projet de A", method: "POST", url: "/api/timelines", body: { projectId: a.project, title: "x" } },
+    { name: "timelines du projet de A", method: "GET", url: `/api/timelines?projectId=${a.project}`, body: undefined },
     { name: "ma vidéo fournie à une étape de A", method: "POST", url: `/api/production-tasks/${a.prodTask}/provide`, body: { asset: { assetId: b.video } } },
     { name: "audio de A sur sa propre réplique", method: "PATCH", url: `/api/beats/${b.beat}`, body: { line: { audio: { assetId: a.audio } } } },
     { name: "sa réplique continue une réplique de A", method: "PATCH", url: `/api/beats/${b.beat}`, body: { line: { continuesFromBeatId: a.beat } } },
@@ -323,6 +344,7 @@ async function snapshotA() {
     mediaJob: await get(`/api/media-jobs/${a.mediaJob}`),
     production: await get(`/api/productions/${a.production}`),
     coherence: await get(`/api/projects/${a.project}/coherence-profile`),
+    timeline: await get(`/api/timelines/${a.timeline}`),
   });
 }
 
@@ -398,6 +420,11 @@ beforeAll(async () => {
     await call(cookie, "POST", `/api/productions/${store.production}/confirm`);
     // Phase 4.11 : profil de cohérence de la série.
     await call(cookie, "PUT", `/api/projects/${store.project}/coherence-profile`, { references: [{ assetId: store.image }] });
+    // Phase 7 : timeline Final Cut.
+    store.timeline = (await call(cookie, "POST", "/api/timelines", { projectId: store.project, title: `Montage ${who}`, data: { video: [{ id: "v1", source: { assetId: store.video } }] } })).json().timeline.id;
+    // Phase 2b : collection contenant l'image.
+    store.collection = (await call(cookie, "POST", "/api/collections", { name: `Collection ${who}` })).json().collection.id;
+    await call(cookie, "POST", `/api/collections/${store.collection}/items`, { assetId: store.image });
   }
   // Passkey de A, insérée directement (la création réelle exige un authentificateur, testée en E2E).
   a.passkey = "cGFzc2tleS1kZS1h";

@@ -30,7 +30,8 @@ type SheetState =
   | { type: "sequence"; seq?: Sequence }
   | { type: "scene"; seq: Sequence; scene?: Scene }
   | { type: "characters"; scene: Scene }
-  | { type: "refs"; scene: Scene };
+  | { type: "refs"; scene: Scene }
+  | { type: "episode" };
 
 export function EpisodePage() {
   const { id = "" } = useParams();
@@ -61,6 +62,7 @@ export function EpisodePage() {
       <Link to={`/projects/${data.projectId}`} className="mb-3 inline-flex min-h-11 items-center gap-2 text-muted"><ArrowLeft size={20} />{data.projectName}</Link>
       <h1 className="text-2xl font-bold">S{data.seasonNumber}E{data.episode.number} · {data.episode.title}</h1>
       {data.episode.synopsis && <p className="mt-1 text-muted">{data.episode.synopsis}</p>}
+      <button className="btn-ghost mt-2 min-h-11 text-sm" onClick={() => setSheet({ type: "episode" })}><Pencil size={16} />Modifier le titre et le synopsis</button>
       <div className="my-4"><ErrorText error={error} /></div>
       <EpisodeStoryboardTools episodeId={id} />
 
@@ -143,6 +145,16 @@ export function EpisodePage() {
         ))}
       </ol>
 
+      {sheet?.type === "episode" && (
+        <Sheet title="Épisode" onClose={() => setSheet(null)}>
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget);
+            void run(() => api.patch(`/api/episodes/${id}`, { title: formText(f, "title"), synopsis: formText(f, "synopsis") })).then((ok) => ok && setSheet(null)); }}>
+            <Field label="Titre" name="title" defaultValue={data.episode.title} required maxLength={200} />
+            <Area label="Synopsis" name="synopsis" defaultValue={data.episode.synopsis} rows={5} maxLength={8000} />
+            <button className="btn-primary min-h-12 w-full" type="submit">Enregistrer</button>
+          </form>
+        </Sheet>
+      )}
       {sheet?.type === "sequence" && (
         <Sheet title={sheet.seq ? "Modifier la séquence" : "Nouvelle séquence"} onClose={() => setSheet(null)}>
           <form className="space-y-3" onSubmit={async (e: FormEvent<HTMLFormElement>) => {

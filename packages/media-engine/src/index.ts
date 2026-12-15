@@ -11,7 +11,7 @@
 import { spawn } from "node:child_process";
 import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { COHERENCE_SIZE, outputSize, toSrt, type MediaInfo, type MediaOp, type OutputFormat } from "@drama/shared";
+import { COHERENCE_SIZE, layoutTimeline, outputSize, toSrt, type MediaInfo, type MediaOp, type OutputFormat } from "@drama/shared";
 
 export interface ProcessLimits { timeoutMs: number; maxMemoryMb: number; threads: number; maxOutputBytes: number }
 export interface ProcessResult { code: number | null; stdout: string; stderrTail: string; killed: boolean; spawnError: string | null }
@@ -94,7 +94,7 @@ export interface BuiltCommand { args: string[]; output: string; kind: "video" | 
 
 const sec = (msv: number) => (msv / 1000).toFixed(3);
 const num = (n: number) => { if (!Number.isFinite(n)) throw new MediaFailure("invalid_request", "Valeur numérique invalide"); return String(Math.round(n * 1000) / 1000); };
-const videoCodec = (codec: OutputFormat["codec"]) => (codec === "h265"
+const videoCodec = (codec: OutputFormat["codec"], fast = false) => (fast ? ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28"] : codec === "h265"
   ? ["-c:v", "libx265", "-preset", "fast", "-crf", "24", "-tag:v", "hvc1", "-x265-params", "log-level=error"]
   : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high"]);
 const AUDIO_OUT = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"];
@@ -192,6 +192,94 @@ export function buildCommand(spec: Exclude<MediaOp, { op: "check" | "analyze" }>
       return { output: out, kind: "video", files, warnings, expectedDurationMs: D, args: [...common, "-i", src.path, ...(soft ? ["-i", "subs.srt"] : []),
         "-filter_complex", `[0:v:0]${vf}[v];${af}`, "-map", "[v]", "-map", "[a]", ...(soft ? ["-map", "1:s:0", "-c:s", "mov_text", "-metadata:s:s:0", "language=fre"] : []),
         ...videoCodec(spec.format.codec), "-pix_fmt", "yuv420p", "-r", String(spec.format.fps), ...AUDIO_OUT, "-movflags", "+faststart", ...tail(out)] };
+    }
+    case "clean_audio": {
+      const src = inputs[0]!;
+      if (!src.info.audio) throw new MediaFailure("invalid_request", "La source n'a pas de son");
+      const o = spec.options; const chain: string[] = [];
+      if (o.highpassHz) chain.push(`highpass=f=${o.highpassHz}`);
+      if (o.lowpassHz) chain.push(`lowpass=f=${o.lowpassHz}`);
+      if (o.denoise) chain.push("afftdn=nf=-25");
+      // Silences du début et de la fin seulement (jamais au milieu d'une phrase).
+      if (o.trimSilence) chain.push("silenceremove=start_periods=1:start_threshold=-45dB", "areverse", "silenceremove=start_periods=1:start_threshold=-45dB", "areverse");
+      if (o.normalize) chain.push("loudnorm=I=-16:TP=-1.5:LRA=11");
+      chain.push("aresample=48000");
+      const out = `${outBase}.wav`;
+      return { output: out, kind: "audio", files: [], warnings, expectedDurationMs: o.trimSilence ? -1 : (src.info.audio.durationMs ?? src.info.durationMs ?? 0),
+        args: [...common, "-i", src.path, "-map", "0:a:0", "-af", chain.join(","), "-c:a", "pcm_s16le", ...tail(out)] };
+    }
+    case "render_timeline": {
+      const T = spec.timeline;
+      const f: OutputFormat = spec.preview ? { ...T.format, resolution: 720, codec: "h264" } : T.format;
+      const nv = T.video.length;
+      if (!nv) throw new MediaFailure("invalid_request", "Aucun clip vidéo dans la timeline");
+      const vIn = inputs.slice(0, nv); const aIn = inputs.slice(nv);
+      const durations: Record<string, number | null> = {};
+      T.video.forEach((c, i) => { durations[`${c.source.assetId}:${c.source.version ?? ""}`] = vIn[i]!.info.video?.durationMs ?? vIn[i]!.info.durationMs; });
+      T.audio.forEach((c, i) => { durations[`${c.source.assetId}:${c.source.version ?? ""}`] = aIn[i]!.info.audio?.durationMs ?? aIn[i]!.info.durationMs; });
+      const lay = layoutTimeline(T, durations);
+      for (const c of [...lay.video, ...lay.audio]) for (const p of c.problems) warnings.push(p);
+      const total = lay.totalMs;
+      if (total < 100) throw new MediaFailure("invalid_request", "Timeline vide ou trop courte");
+      const parts: string[] = [];
+      T.video.forEach((c, i) => {
+        const src = vIn[i]!; const L = lay.video[i]!;
+        if (!src.info.video) throw new MediaFailure("invalid_request", `Le clip vidéo ${i + 1} n'est pas une vidéo`);
+        if (L.durationMs < 100) throw new MediaFailure("invalid_request", `Le clip vidéo ${i + 1} est trop court`);
+        const s = c.inMs ?? 0; const e = s + L.durationMs;
+        parts.push(`[${i}:v:0]${normalizeVideo(`[v${i}]`, f, { s, e })}`);
+        if (src.info.audio && !c.muted) parts.push(`[${i}:a:0]atrim=start=${sec(s)}:end=${sec(e)},asetpts=PTS-STARTPTS,${AFMT},volume=${num(c.gainDb)}dB,apad=whole_dur=${sec(L.durationMs)},atrim=end=${sec(L.durationMs)}[c${i}]`);
+        else parts.push(`anullsrc=r=48000:cl=stereo,atrim=end=${sec(L.durationMs)},aformat=sample_fmts=fltp[c${i}]`);
+      });
+      let accV = "[v0]"; let accA = "[c0]";
+      for (let i = 1; i < nv; i++) {
+        const L = lay.video[i]!; const c = T.video[i]!;
+        if (L.transitionMs > 0) {
+          parts.push(`${accV}[v${i}]xfade=transition=${c.transition.type === "dip_black" ? "fadeblack" : "fade"}:duration=${sec(L.transitionMs)}:offset=${sec(L.startMs)}[V${i}]`);
+          parts.push(`${accA}[c${i}]acrossfade=d=${sec(L.transitionMs)}[A${i}]`);
+        } else {
+          parts.push(`${accV}[v${i}]concat=n=2:v=1:a=0[V${i}]`);
+          parts.push(`${accA}[c${i}]concat=n=2:v=0:a=1[A${i}]`);
+        }
+        accV = `[V${i}]`; accA = `[A${i}]`;
+      }
+      const groups: Record<string, string[]> = { dialogue: [], music: [], sfx: [], ambiance: [] };
+      T.audio.forEach((c, k) => {
+        const src = aIn[k]!; const L = lay.audio[k]!;
+        if (!src.info.audio) throw new MediaFailure("invalid_request", `Le clip audio ${k + 1} n'a pas de son`);
+        if (L.durationMs < 50 || c.startMs >= total) { warnings.push(`Clip audio ${k + 1} ignoré (vide ou après la fin)`); return; }
+        const s = c.inMs ?? 0; const d = L.durationMs;
+        const fades = `${c.fadeInMs ? `,afade=t=in:st=0:d=${sec(Math.min(c.fadeInMs, d))}` : ""}${c.fadeOutMs ? `,afade=t=out:st=${sec(Math.max(0, d - c.fadeOutMs))}:d=${sec(Math.min(c.fadeOutMs, d))}` : ""}`;
+        parts.push(`[${nv + k}:a:0]atrim=start=${sec(s)}:end=${sec(s + d)},asetpts=PTS-STARTPTS,${AFMT},volume=${num(c.gainDb)}dB${fades},adelay=${Math.round(c.startMs)}:all=1[x${k}]`);
+        groups[c.track]!.push(`[x${k}]`);
+      });
+      const bus = (name: string, labels: string[]) => {
+        if (!labels.length) return null;
+        if (labels.length === 1) return labels[0]!;
+        parts.push(`${labels.join("")}amix=inputs=${labels.length}:normalize=0:duration=longest[${name}]`);
+        return `[${name}]`;
+      };
+      let dlg = bus("dlg", groups.dialogue!); let music = bus("mus", groups.music!);
+      const sfx = bus("sfx", groups.sfx!); const amb = bus("amb", groups.ambiance!);
+      if (T.ducking.enabled && dlg && music) {
+        const ratio = Math.min(20, Math.max(2, Math.round(T.ducking.amountDb / 1.5)));
+        parts.push(`${dlg}asplit=2[dlgo][dlgsc]`);
+        parts.push(`${music}[dlgsc]sidechaincompress=threshold=0.03:ratio=${ratio}:attack=20:release=400[musd]`);
+        dlg = "[dlgo]"; music = "[musd]";
+      }
+      const mixIn = [accA, dlg, music, sfx, amb].filter((x): x is string => !!x);
+      const loud = T.loudnessNormalize ? `,loudnorm=I=-16:TP=-1.5:LRA=11,${AFMT}` : "";
+      parts.push(`${mixIn.join("")}${mixIn.length > 1 ? `amix=inputs=${mixIn.length}:normalize=0:duration=longest,` : "anull,"}apad,atrim=end=${sec(total)}${loud}[aout]`);
+      const files: BuiltCommand["files"] = [];
+      const cues = T.subtitles.filter((c) => c.startMs < total).map((c) => ({ ...c, endMs: Math.min(c.endMs, total) }));
+      if (cues.length) files.push({ name: "subs.srt", content: toSrt(cues) });
+      const burn = cues.length > 0 && T.burnSubtitles; const soft = cues.length > 0 && !T.burnSubtitles;
+      const { height: H } = outputSize(f.aspect, f.resolution);
+      parts.push(`${accV}${burn ? `subtitles=subs.srt:force_style='FontName=DejaVu Sans,FontSize=${H >= 1080 ? 14 : 12},Outline=2,Shadow=0,MarginV=${H >= 1080 ? 40 : 30}'` : "null"}[vout]`);
+      const out = `${outBase}.mp4`;
+      return { output: out, kind: "video", files, warnings, expectedDurationMs: total, args: [...common, ...inputs.flatMap((x) => ["-i", x.path]), ...(soft ? ["-i", "subs.srt"] : []),
+        "-filter_complex", parts.join(";"), "-map", "[vout]", "-map", "[aout]", ...(soft ? ["-map", `${inputs.length}:s:0`, "-c:s", "mov_text", "-metadata:s:s:0", "language=fre"] : []),
+        ...videoCodec(f.codec, spec.preview), "-pix_fmt", "yuv420p", "-r", String(f.fps), ...AUDIO_OUT, "-movflags", "+faststart", ...tail(out)] };
     }
   }
 }

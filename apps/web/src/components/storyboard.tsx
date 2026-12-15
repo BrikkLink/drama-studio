@@ -1,5 +1,5 @@
 /**
- * Phase 4.7 — storyboard dans la page épisode : plans de chaque scène (cartes réordonnables), continuité, export JSON.
+ * Phase 4.7 — storyboard dans la page épisode : plans de chaque scène (cartes réordonnables), continuité, export JSON et PDF.
  */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -80,6 +80,7 @@ export function EpisodeStoryboardTools({ episodeId }: { episodeId: string }) {
         <AlertTriangle size={20} />Continuité{data ? ` (${serious})` : ""}
       </button>
       <a className="btn-ghost min-h-12" href={`/api/episodes/${episodeId}/storyboard`} download><Download size={20} />Exporter (JSON)</a>
+      <a className="btn-ghost min-h-12" href={`/api/episodes/${episodeId}/storyboard.pdf`} download><Download size={20} />Exporter (PDF)</a>
       {open && (
         <Sheet title="Contrôle de continuité" onClose={() => setOpen(false)}>
           {!data?.warnings.length && <p className="text-muted">{data?.shots ? "Aucune remarque." : "Aucun plan dans cet épisode."}</p>}

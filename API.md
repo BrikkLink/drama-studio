@@ -260,3 +260,35 @@ Toutes les routes exigent une session ; toute ressource d'un autre compte répon
 
 `GET /api/productions/:id` : chaque étape « vidéo » porte `coherence` (statut, verdict, scores, constats).
 
+## Phase 7 — Final Cut et Sound Lab
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET / POST | `/api/timelines` | liste (`?projectId=`) / création `{ projectId, title, data? }` |
+| GET / PUT | `/api/timelines/:id` | détail (placement, durées, exports) / enregistrement `{ data, title?, baseRevision }` (409 `revision_conflict`, `timeline_archived`) |
+| GET | `/api/timelines/:id/revisions` | révisions conservées |
+| POST | `/api/timelines/:id/restore` | `{ revision }` → nouvelle révision |
+| POST | `/api/timelines/:id/render` | `{ preview }` → aperçu 720p ou export (409 `empty_timeline`) |
+| POST | `/api/timelines/:id/archive` | archivage |
+| POST | `/api/productions/:id/timeline` | timeline depuis une production (409 `nothing_to_edit`) |
+| PATCH | `/api/assets/:id` | métadonnées `{ name?, description?, category?, license?, isFavorite? }` |
+
+`GET /api/assets` accepte aussi `category=` et `favorite=true`. Opérations du worker média : `render_timeline`, `clean_audio`.
+
+
+## Phase 2b — Asset Vault et finitions
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/api/assets` | filtres en plus : `tag`, `collectionId`, `favorite`, `category` |
+| GET | `/api/assets/:id` | renvoie aussi `tags` et `collections` |
+| PATCH | `/api/assets/:id` | nom, description, catégorie, licence, favori |
+| POST | `/api/assets/:id/versions` | multipart : nouvelle version (même type, sinon 415 `wrong_media_kind` ; contenu identique → `{ duplicate: true }`) |
+| PUT | `/api/assets/:id/tags` | `{ tags }` (20 max, normalisés) |
+| GET | `/api/tags` | tags du compte avec leur nombre |
+| GET / POST | `/api/collections` | liste / création `{ name }` |
+| PATCH | `/api/collections/:id` | renommer |
+| POST | `/api/collections/:id/archive` | archiver (aucun fichier touché) |
+| POST | `/api/collections/:id/items` | `{ assetId }` (idempotent) |
+| POST | `/api/collections/:id/items/:assetId/remove` | retirer |
+| PATCH | `/api/episodes/:id` | `{ title?, synopsis? }` (le numéro ne change pas) |
+| GET | `/api/episodes/:id/storyboard.pdf` | storyboard en PDF (texte seul) |
+| GET | `/api/dashboard` | + `productionsRunning`, `productionsCompleted`, `generationsPending`, `mediaJobsActive`, `timelines` |

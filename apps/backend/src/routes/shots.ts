@@ -9,6 +9,7 @@
  *  - Aucune génération réelle ici : la recette est une intention neutre, calculée à blanc.
  */
 import type { FastifyInstance } from "fastify";
+import { storyboardPdf } from "../lib/storyboard-pdf.js";
 import { z } from "zod";
 import {
   and, artDirections, asc, characterExpressions, characterOutfits, characterVoices, dialogueLines,
@@ -545,10 +546,8 @@ export async function shotRoutes(app: FastifyInstance, { db }: AppContext) {
   });
 
   /** Export du storyboard (JSON) : structure, mise en scène et références figées. Aucun secret, aucun fichier copié. */
-  app.get("/api/episodes/:id/storyboard", async (req, reply) => {
-    const user = currentUser(req);
-    const { id } = idParam.parse(req.params);
-    const ep = await ownedEpisode(db, user.id, id);
+  async function buildStoryboard(userId: string, id: string) {
+    const ep = await ownedEpisode(db, userId, id);
     const [seqs, sceneRows, list, bibles, project] = await Promise.all([
       db.select().from(sequences).where(and(eq(sequences.episodeId, id), isNull(sequences.archivedAt))).orderBy(asc(sequences.position), asc(sequences.createdAt)),
       db.select({ s: scenes, environmentName: environments.name }).from(scenes).leftJoin(environments, eq(environments.id, scenes.environmentId))
@@ -574,9 +573,22 @@ export async function shotRoutes(app: FastifyInstance, { db }: AppContext) {
       })),
       continuity: continuityWarnings(list),
     };
-    await log(req, "episode.storyboard_export", id, { shots: list.length });
-    reply.header("content-disposition", `attachment; filename="storyboard-ep${ep.episode.number}.json"`);
+    return { doc, shots: list.length, number: ep.episode.number };
+  }
+  app.get("/api/episodes/:id/storyboard", async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const { doc, shots, number } = await buildStoryboard(currentUser(req).id, id);
+    await log(req, "episode.storyboard_export", id, { shots });
+    reply.header("content-disposition", `attachment; filename="storyboard-ep${number}.json"`);
     return doc;
+  });
+  /** Même storyboard en PDF (texte seul, polices standard, aucun fichier ni image copiés). */
+  app.get("/api/episodes/:id/storyboard.pdf", async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const { doc, shots, number } = await buildStoryboard(currentUser(req).id, id);
+    const pdf = await storyboardPdf(doc);
+    await log(req, "episode.storyboard_export", id, { shots, format: "pdf" });
+    return reply.type("application/pdf").header("content-disposition", `attachment; filename="storyboard-ep${number}.pdf"`).send(pdf);
   });
 
 }

@@ -85,7 +85,7 @@ describe("Opérations réelles (FFmpeg local)", () => {
   it("capacités : FFmpeg présent, liste fermée d'opérations, limites", async () => {
     const c = await ok("GET", "/api/media/capabilities");
     expect(c.ffmpeg).toMatch(/^ffmpeg version/);
-    expect(c.operations.map((o: { id: string }) => o.id)).toEqual(["check", "analyze", "trim", "mix_lines", "assemble", "render_final"]);
+    expect(c.operations.map((o: { id: string }) => o.id)).toEqual(["check", "analyze", "render_timeline", "clean_audio", "trim", "mix_lines", "assemble", "render_final"]);
     expect(c.limits).toMatchObject({ threads: 2, maxMemoryMb: 3072 });
   });
 

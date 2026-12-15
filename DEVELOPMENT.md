@@ -106,3 +106,6 @@ Tests : `generations.test.ts` (moteur, arrêts simulés à 7 points), `restart.t
 ## Phase 4.11 — cohérence
 - Tests : `apps/backend/test/coherence.test.ts` (7 ; fixtures `ref-a.png`, `ref-b.png`, `clip-dark.mp4`) ; `tests/e2e/coherence.py`.
 
+## Phase 7 — Final Cut et Sound Lab
+- Tests : `apps/backend/test/finalcut.test.ts` (10 ; fixtures `music.wav`, `sfx.wav`, `noisy.wav`) ; `tests/e2e/finalcut.py`.
+
